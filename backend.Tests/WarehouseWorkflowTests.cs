@@ -69,13 +69,31 @@ public class WarehouseWorkflowTests : IDisposable
         };
     }
 
+    private static int DraftId(IActionResult result)
+    {
+        var ok = Assert.IsType<OkObjectResult>(result);
+        return (int)ok.Value!.GetType().GetProperty("Id")!.GetValue(ok.Value)!;
+    }
+
+    private static async Task<IActionResult> ConfirmIn(StockInsController controller, CreateStockInRequest request)
+    {
+        var id = DraftId(await controller.Create(request));
+        return await controller.Approve(id);
+    }
+
+    private static async Task<IActionResult> ConfirmOut(StockOutsController controller, CreateStockOutRequest request)
+    {
+        var id = DraftId(await controller.Create(request));
+        return await controller.Approve(id);
+    }
+
     [Fact]
     public async Task StockIn_CreatesBatch_UpdatesDebt_AndLogsStockCard()
     {
         var ctrl = new StockInsController(_db);
         AttachUser(ctrl);
 
-        var res = await ctrl.Create(new CreateStockInRequest(
+        var res = await ConfirmIn(ctrl, new CreateStockInRequest(
             WarehouseId: 1,
             SupplierId: 1,
             ImportDate: DateTime.UtcNow,
@@ -106,12 +124,12 @@ public class WarehouseWorkflowTests : IDisposable
     {
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
-        await inCtrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-01", 10, 100000, 120000, null) }));
 
         var outCtrl = new StockOutsController(_db);
         AttachUser(outCtrl);
-        var res = await outCtrl.Create(new CreateStockOutRequest(
+        var res = await ConfirmOut(outCtrl, new CreateStockOutRequest(
             WarehouseId: 1,
             CustomerId: 1,
             ExportDate: null,
@@ -133,15 +151,15 @@ public class WarehouseWorkflowTests : IDisposable
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
         // Lô 1: nhập trước nhưng hạn dài hơn (10 tháng)
-        await inCtrl.Create(new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-5), 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-5), 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-FAR", 20, 100000, 120000, DateTime.UtcNow.AddMonths(10)) }));
         // Lô 2: nhập sau nhưng hạn ngắn hơn (1 tháng) -> FEFO phải xuất lô này trước!
-        await inCtrl.Create(new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-1), 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-1), 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-NEAR", 15, 105000, 125000, DateTime.UtcNow.AddMonths(1)) }));
 
         var outCtrl = new StockOutsController(_db);
         AttachUser(outCtrl);
-        var res = await outCtrl.Create(new CreateStockOutRequest(
+        var res = await ConfirmOut(outCtrl, new CreateStockOutRequest(
             WarehouseId: 1,
             CustomerId: 1,
             ExportDate: null,
@@ -164,7 +182,7 @@ public class WarehouseWorkflowTests : IDisposable
     {
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
-        await inCtrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-RES", 50, 100000, 120000, null) }));
 
         var resCtrl = new StockReservationsController(_db);
@@ -181,7 +199,7 @@ public class WarehouseWorkflowTests : IDisposable
         // Thử xuất thường 25 thùng -> phải bị chặn vì tồn khả dụng chỉ còn 50 - 30 = 20
         var outCtrl = new StockOutsController(_db);
         AttachUser(outCtrl);
-        var blockedOut = await outCtrl.Create(new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
+        var blockedOut = await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 25, UnitPrice: 120000) }));
         Assert.IsType<BadRequestObjectResult>(blockedOut);
 
@@ -199,7 +217,7 @@ public class WarehouseWorkflowTests : IDisposable
     {
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
-        await inCtrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-TRF", 40, 100000, 120000, null) }));
 
         var trfCtrl = new StockTransfersController(_db);
@@ -226,12 +244,12 @@ public class WarehouseWorkflowTests : IDisposable
     {
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
-        await inCtrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-RET", 30, 100000, 120000, null) }));
 
         var outCtrl = new StockOutsController(_db);
         AttachUser(outCtrl);
-        await outCtrl.Create(new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
+        await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 10, UnitPrice: 120000) }));
 
         var retCtrl = new StockReturnsController(_db);
@@ -255,7 +273,7 @@ public class WarehouseWorkflowTests : IDisposable
     {
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
-        await inCtrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-DEBT", 10, 100000, 120000, null) })); // Nợ NCC = 1,000,000
 
         var debtCtrl = new DebtsController(_db);
@@ -280,15 +298,15 @@ public class WarehouseWorkflowTests : IDisposable
     {
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
-        await inCtrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-LEDGER", 50, 100000, 120000, null) }));
 
         var outCtrl = new StockOutsController(_db);
         AttachUser(outCtrl);
         // Tạo 2 hóa đơn xuất cho KH1: HĐ1 = 1,200,000, HĐ2 = 2,400,000 (Tổng nợ = 3,600,000)
-        await outCtrl.Create(new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-45), 0, DateTime.UtcNow.AddDays(-35), null, "MANUAL",
+        await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-45), 0, DateTime.UtcNow.AddDays(-35), null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 10, UnitPrice: 120000) }));
-        await outCtrl.Create(new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, DateTime.UtcNow.AddDays(5), null, "MANUAL",
+        await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, DateTime.UtcNow.AddDays(5), null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 20, UnitPrice: 120000) }));
 
         var debtCtrl = new DebtsController(_db);
@@ -323,15 +341,15 @@ public class WarehouseWorkflowTests : IDisposable
     {
         var inCtrl = new StockInsController(_db);
         AttachUser(inCtrl);
-        await inCtrl.Create(new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-20), 0, null, null,
+        await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-20), 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-ROP", 50, 100000, 120000, null) }));
 
         var outCtrl = new StockOutsController(_db);
         AttachUser(outCtrl);
         // Xuất 45 thùng trong 10 ngày gần đây -> tồn còn 5 (< MinStockLevel 10 và < ROP) -> phải cảnh báo CRITICAL
-        await outCtrl.Create(new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-5), 0, null, null, "MANUAL",
+        await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-5), 0, null, null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 25, UnitPrice: 120000) }));
-        await outCtrl.Create(new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-1), 0, null, null, "MANUAL",
+        await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-1), 0, null, null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 20, UnitPrice: 120000) }));
 
         var repCtrl = new ReplenishmentController(_db);
@@ -356,6 +374,96 @@ public class WarehouseWorkflowTests : IDisposable
         Assert.True(calc.ReorderPoint > 5);
         Assert.True(calc.EoqQuantity > 0);
         Assert.True(calc.SuggestedOrderQty >= calc.EoqQuantity);
+    }
+
+    [Fact]
+    public async Task Draft_DoesNotChangeStockUntilApproved()
+    {
+        var ctrl = new StockInsController(_db);
+        AttachUser(ctrl);
+        var id = DraftId(await ctrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+            new List<StockInItemRequest> { new(1, "BC-DRAFT", 10, 100, 120, null) })));
+        Assert.Empty(await _db.InventoryBatches.ToListAsync());
+        Assert.Empty(await _db.DebtLedgerEntries.ToListAsync());
+        Assert.IsType<OkObjectResult>(await ctrl.Approve(id));
+        Assert.Equal(10, (await _db.InventoryBatches.SingleAsync()).RemainingQuantity);
+        Assert.IsType<BadRequestObjectResult>(await ctrl.Approve(id));
+    }
+
+    [Fact]
+    public async Task CancelAfterSalesReturn_DoesNotRestoreStockTwice()
+    {
+        var input = new StockInsController(_db);
+        var output = new StockOutsController(_db);
+        var returns = new StockReturnsController(_db);
+        AttachUser(input); AttachUser(output); AttachUser(returns);
+        await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
+            new List<StockInItemRequest> { new(1, "BC-CANCEL", 30, 100, 120, null) }));
+        await ConfirmOut(output, new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
+            new List<StockOutItemRequest> { new(1, null, 10, 120) }));
+        await returns.CreateSalesReturn(new CreateSalesReturnRequest(1, "Trả hàng",
+            new List<ReturnItemRequest> { new(1, 3, 120) }));
+        Assert.IsType<BadRequestObjectResult>(await output.Cancel(1));
+        Assert.Equal(23, (await _db.InventoryBatches.SingleAsync()).RemainingQuantity);
+    }
+
+    [Fact]
+    public async Task Batch_RejectsStaleConcurrentUpdate()
+    {
+        var input = new StockInsController(_db);
+        AttachUser(input);
+        await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
+            new List<StockInItemRequest> { new(1, "BC-RACE", 10, 100, 120, null) }));
+        var batch = await _db.InventoryBatches.SingleAsync();
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        await using var other = new AppDbContext(options);
+        var stale = await other.InventoryBatches.SingleAsync();
+        batch.RemainingQuantity -= 7;
+        await _db.SaveChangesAsync();
+        stale.RemainingQuantity -= 7;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => other.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task PurchaseOrder_ConvertsUnits_AndTracksReceiptAndCancellation()
+    {
+        var unit = new Unit { Name = "Gói", Symbol = "gói" };
+        _db.Units.Add(unit);
+        await _db.SaveChangesAsync();
+        _db.ProductUnitConversions.Add(new ProductUnitConversion { ProductId = 1, UnitId = unit.Id, Factor = 0.0333m });
+        await _db.SaveChangesAsync();
+
+        var orders = new PurchaseOrdersController(_db);
+        AttachUser(orders);
+        var orderResult = await orders.Create(new OrderRequest(1, 1, null,
+            new List<OrderLineRequest> { new(1, unit.Id, 100, 100) }));
+        var orderId = DraftId(orderResult);
+        var input = new StockInsController(_db);
+        AttachUser(input);
+        var received = await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
+            new List<StockInItemRequest> { new(1, "BC-ORDER", 2, 3000, 4000, null) }, orderId));
+        Assert.IsType<OkObjectResult>(received);
+        var order = await _db.PurchaseOrders.Include(o => o.Lines).SingleAsync();
+        Assert.Equal("Partial", order.Status);
+        Assert.Equal(2, order.Lines.Single().ReceivedBaseQuantity);
+        Assert.IsType<OkObjectResult>(await input.Cancel(1));
+        Assert.Equal("Open", order.Status);
+        Assert.Equal(0, order.Lines.Single().ReceivedBaseQuantity);
+    }
+
+    [Fact]
+    public async Task StockOut_DraftDoesNotReduceStockUntilApproved()
+    {
+        var input = new StockInsController(_db);
+        var output = new StockOutsController(_db);
+        AttachUser(input); AttachUser(output);
+        await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
+            new List<StockInItemRequest> { new(1, "BC-OUT-DRAFT", 10, 100, 120, null) }));
+        var id = DraftId(await output.Create(new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
+            new List<StockOutItemRequest> { new(1, null, 4, 120) })));
+        Assert.Equal(10, (await _db.InventoryBatches.SingleAsync()).RemainingQuantity);
+        Assert.IsType<OkObjectResult>(await output.Approve(id));
+        Assert.Equal(6, (await _db.InventoryBatches.SingleAsync()).RemainingQuantity);
     }
 
     public void Dispose()

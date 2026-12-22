@@ -11,7 +11,7 @@ namespace WarehouseDebt.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize]
+[Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant}")]
 public class DebtsController : ControllerBase
 {
     private readonly AppDbContext _db;

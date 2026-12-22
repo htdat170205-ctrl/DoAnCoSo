@@ -74,9 +74,11 @@ public class StockReturnsController : ControllerBase
                 .FirstOrDefaultAsync(s => s.Id == request.StockOutId);
 
             if (stockOut == null) return NotFound(new { message = "Phiếu xuất không tồn tại." });
-            if (stockOut.Status == VoucherStatus.Cancelled)
+            if (stockOut.Status != VoucherStatus.Confirmed)
                 return BadRequest(new { message = "Không thể trả hàng từ phiếu xuất đã hủy." });
 
+            if (request.Details.Select(d => d.InventoryBatchId).Distinct().Count() != request.Details.Count)
+                return BadRequest(new { message = "Mỗi lô chỉ được xuất hiện một lần trong phiếu trả." });
             var totalAmount = 0m;
             var code = $"TH-KH-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
             var stockReturn = new StockReturn
@@ -152,6 +154,11 @@ public class StockReturnsController : ControllerBase
 
             return Ok(new { stockReturn.Id, stockReturn.Code, stockReturn.TotalAmount });
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
@@ -176,6 +183,8 @@ public class StockReturnsController : ControllerBase
             if (stockIn.Status == VoucherStatus.Cancelled)
                 return BadRequest(new { message = "Không thể trả hàng từ phiếu nhập đã hủy." });
 
+            if (request.Details.Select(d => d.InventoryBatchId).Distinct().Count() != request.Details.Count)
+                return BadRequest(new { message = "Mỗi lô chỉ được xuất hiện một lần trong phiếu trả." });
             var totalAmount = 0m;
             var code = $"TH-NCC-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
             var stockReturn = new StockReturn
@@ -246,6 +255,11 @@ public class StockReturnsController : ControllerBase
             await tx.CommitAsync();
 
             return Ok(new { stockReturn.Id, stockReturn.Code, stockReturn.TotalAmount });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {

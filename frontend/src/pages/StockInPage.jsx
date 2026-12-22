@@ -1,18 +1,29 @@
+import UnitSelector, { convertLines } from '../components/UnitSelector';
+import PendingVouchers from '../components/PendingVouchers';
 import { useEffect, useState } from 'react';
 import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, message, Typography, Divider } from 'antd';
 import { PlusOutlined, DeleteOutlined, PrinterOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { formatCurrency } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
 
 export default function StockInPage() {
+  const { hasRole } = useAuth();
+  const canCreate = hasRole('Admin', 'Warehouse');
+  const canCancel = hasRole('Admin');
+  const canRecordPayment = hasRole('Admin');
+  const [draftVersion, setDraftVersion] = useState(0);
   const [list, setList] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+  const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
+  const [conversions, setConversions] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [form] = Form.useForm();
+  const detailValues = Form.useWatch('details', { form, preserve: true }) || [];
 
   const loadData = async () => {
     const [siRes, wRes, sRes, pRes] = await Promise.all([
@@ -25,6 +36,9 @@ export default function StockInPage() {
     setWarehouses(wRes.data);
     setSuppliers(sRes.data);
     setProducts(pRes.data);
+    setConversions((await client.get('/purchaseorders/conversions')).data);
+    const orderRes = await client.get('/purchaseorders');
+    setOrders(orderRes.data.filter(o => o.status !== 'Received'));
   };
 
   useEffect(() => { loadData(); }, []);
@@ -32,24 +46,26 @@ export default function StockInPage() {
   const handleCreate = async (values) => {
     try {
       const payload = {
+        purchaseOrderId: values.purchaseOrderId || null,
         warehouseId: values.warehouseId,
         supplierId: values.supplierId,
         importDate: values.importDate ? values.importDate.toISOString() : null,
         dueDate: values.dueDate ? values.dueDate.toISOString() : null,
         paidAmount: values.paidAmount || 0,
         note: values.note,
-        details: values.details.map((d) => ({
+        details: convertLines(values.details, d => d.productId, conversions, ['importPrice', 'salePrice']).map((d) => ({
           ...d,
           expiryDate: d.expiryDate ? d.expiryDate.toISOString() : null,
         })),
       };
       await client.post('/stockins', payload);
-      message.success('Tạo phiếu nhập kho & tạo lô hàng thành công!');
+      message.success('Đã lưu phiếu nhập chờ duyệt.');
+      setDraftVersion(v => v + 1);
       setModalOpen(false);
       form.resetFields();
       loadData();
     } catch (err) {
-      message.error(err.response?.data?.message || 'Lỗi tạo phiếu nhập');
+      message.error(err.response?.data?.message || err.message || 'Lỗi tạo phiếu nhập');
     }
   };
 
@@ -81,12 +97,17 @@ export default function StockInPage() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
         <Title level={4} style={{ margin: 0 }}>Phiếu Nhập Kho (Theo Lô, Mã vạch & Giá lô)</Title>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-          form.setFieldsValue({ importDate: dayjs(), paidAmount: 0, details: [{ quantity: 1, importPrice: 0, salePrice: 0 }] });
-          setModalOpen(true);
-        }}>Tạo phiếu nhập</Button>
+        {canCreate && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+            form.setFieldsValue({ importDate: dayjs(), paidAmount: 0, details: [{ quantity: 1, importPrice: 0, salePrice: 0 }] });
+            setModalOpen(true);
+          }}>Tạo phiếu nhập</Button>
+        )}
       </div>
 
+      <PendingVouchers kind="PN" products={products} warehouses={warehouses} partners={suppliers}
+        refreshKey={draftVersion} onChanged={loadData} />
+      <h3>Phiếu đã duyệt và đã hủy</h3>
       <Table
         dataSource={list}
         rowKey="id"
@@ -137,7 +158,7 @@ export default function StockInPage() {
             render: (_, r) => (
               <Space>
                 <Button size="small" icon={<PrinterOutlined />} title="In phiếu PDF" onClick={() => handlePrintPdf(r.id, r.code)} />
-                {r.status !== 'Cancelled' && (
+                {canCancel && r.status !== 'Cancelled' && (
                   <Popconfirm title="Hủy phiếu nhập này và hoàn tồn kho?" onConfirm={() => handleCancelVoucher(r.id)}>
                     <Button size="small" danger icon={<StopOutlined />} title="Hủy phiếu" />
                   </Popconfirm>
@@ -150,6 +171,16 @@ export default function StockInPage() {
 
       <Modal title="Lập Phiếu Nhập Kho (Mỗi dòng tạo 1 Lô hàng)" open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()} width={960} okText="Lưu phiếu nhập" cancelText="Hủy">
         <Form form={form} layout="vertical" onFinish={handleCreate}>
+          <Form.Item name="purchaseOrderId" label="Đơn mua hàng (tùy chọn)">
+            <Select allowClear placeholder="Chọn đơn để nhập theo số lượng còn lại" options={orders.map(o => ({ value: o.id, label: `${o.code} - ${o.supplierName}` }))}
+              onChange={id => {
+                const o = orders.find(x => x.id === id);
+                if (!o) return;
+                form.setFieldsValue({ warehouseId: o.warehouseId, supplierId: o.supplierId,
+                  details: o.lines.map(l => ({ productId: l.productId, quantity: l.quantity * l.factor - l.receivedBaseQuantity,
+                    importPrice: l.unitPrice / l.factor, salePrice: 0 })).filter(l => l.quantity > 0) });
+              }} />
+          </Form.Item>
           <Space style={{ width: '100%' }} size="middle" wrap>
             <Form.Item name="warehouseId" label="Kho nhập" rules={[{ required: true }]} style={{ width: 220 }}>
               <Select options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
@@ -171,14 +202,18 @@ export default function StockInPage() {
                     <Form.Item {...restField} name={[name, 'productId']} rules={[{ required: true, message: 'Chọn SP' }]} style={{ width: 230 }}>
                       <Select
                         placeholder="Chọn sản phẩm"
+                        onChange={() => form.setFieldValue(['details', name, 'inputUnitId'], undefined)}
                         options={products.map((p) => ({ value: p.id, label: `${p.sku} - ${p.name}` }))}
                       />
                     </Form.Item>
                     <Form.Item {...restField} name={[name, 'barcode']} rules={[{ required: true, message: 'Nhập mã vạch' }]} style={{ width: 150 }}>
                       <Input placeholder="Mã vạch lô" />
                     </Form.Item>
+                    <Form.Item {...restField} name={[name, 'inputUnitId']} hidden><Input /></Form.Item>
+                    <UnitSelector form={form} index={name} productId={detailValues[name]?.productId}
+                      products={products} conversions={conversions} priceFields={['importPrice', 'salePrice']} />
                     <Form.Item {...restField} name={[name, 'quantity']} rules={[{ required: true }]}>
-                      <InputNumber min={1} placeholder="SL" style={{ width: 80 }} />
+                      <InputNumber min={0.01} placeholder="SL" style={{ width: 80 }} />
                     </Form.Item>
                     <Form.Item {...restField} name={[name, 'importPrice']} rules={[{ required: true }]}>
                       <InputNumber min={0} placeholder="Giá nhập" style={{ width: 120 }} />
@@ -200,9 +235,11 @@ export default function StockInPage() {
           </Form.List>
 
           <Space style={{ width: '100%', marginTop: 16 }} size="middle" wrap>
-            <Form.Item name="paidAmount" label="Thanh toán ngay (VNĐ)">
-              <InputNumber min={0} style={{ width: 200 }} />
-            </Form.Item>
+            {canRecordPayment && (
+              <Form.Item name="paidAmount" label="Thanh toán ngay (VNĐ)">
+                <InputNumber min={0} style={{ width: 200 }} />
+              </Form.Item>
+            )}
             <Form.Item name="dueDate" label="Hạn thanh toán công nợ">
               <DatePicker style={{ width: 200 }} />
             </Form.Item>

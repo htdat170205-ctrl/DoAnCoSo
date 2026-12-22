@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +21,7 @@ public class CustomersController : ControllerBase
         Ok(await _db.Customers.OrderBy(c => c.Id).ToListAsync());
 
     [HttpPost]
-    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant},{UserRoles.Warehouse}")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant}")]
     public async Task<IActionResult> Create([FromBody] PartnerRequest request)
     {
         if (await _db.Customers.AnyAsync(c => c.Code == request.Code))
@@ -41,7 +42,7 @@ public class CustomersController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant},{UserRoles.Warehouse}")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant}")]
     public async Task<IActionResult> Update(int id, [FromBody] PartnerRequest request)
     {
         var entity = await _db.Customers.FindAsync(id);
@@ -50,12 +51,27 @@ public class CustomersController : ControllerBase
         if (await _db.Customers.AnyAsync(c => c.Code == request.Code && c.Id != id))
             return BadRequest(new { message = "Mã khách hàng đã tồn tại." });
 
+        var oldDebtLimit = entity.DebtLimit;
         entity.Code = request.Code.Trim();
         entity.Name = request.Name.Trim();
         entity.Phone = request.Phone?.Trim();
         entity.Email = request.Email?.Trim();
         entity.Address = request.Address?.Trim();
         entity.DebtLimit = request.DebtLimit;
+
+        if (oldDebtLimit != request.DebtLimit && int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+        {
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "UPDATE_DEBT_LIMIT",
+                EntityType = "Customer",
+                EntityId = entity.Id.ToString(),
+                Details = $"Đổi hạn mức nợ KH {entity.Code}: {oldDebtLimit:N0} -> {request.DebtLimit:N0}",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+        }
+
         await _db.SaveChangesAsync();
         return Ok(entity);
     }

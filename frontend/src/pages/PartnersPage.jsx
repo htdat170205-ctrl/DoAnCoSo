@@ -12,7 +12,7 @@ export default function PartnersPage({ type }) {
   const title = isSupplier ? 'Danh mục Nhà cung cấp' : 'Danh mục Khách hàng';
 
   const { hasRole } = useAuth();
-  const canEdit = hasRole('Admin', 'Accountant', 'Warehouse');
+  const canEdit = hasRole('Admin', 'Accountant');
   const [list, setList] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);

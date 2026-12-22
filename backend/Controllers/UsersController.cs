@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +51,20 @@ public class UsersController : ControllerBase
         _db.Users.Add(user);
         await _db.SaveChangesAsync();
 
+        if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
+        {
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = actorId,
+                Action = "CREATE_USER",
+                EntityType = "User",
+                EntityId = user.Id.ToString(),
+                Details = $"Tạo tài khoản {user.Username} (vai trò: {user.Role})",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+            await _db.SaveChangesAsync();
+        }
+
         return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt));
     }
 
@@ -66,6 +81,20 @@ public class UsersController : ControllerBase
         user.Email = request.Email?.Trim();
         user.Role = request.Role;
         user.IsActive = request.IsActive;
+
+        if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
+        {
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = actorId,
+                Action = "UPDATE_USER",
+                EntityType = "User",
+                EntityId = user.Id.ToString(),
+                Details = $"Cập nhật tài khoản {user.Username} (vai trò: {user.Role}, trạng thái: {(user.IsActive ? "Hoạt động" : "Khóa")})",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+        }
+
         await _db.SaveChangesAsync();
 
         return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt));

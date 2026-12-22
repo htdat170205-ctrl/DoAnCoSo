@@ -78,6 +78,26 @@ public class StockInsController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateStockInRequest request)
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
+            return StatusCode(403, new { message = "Thủ kho không được phép ghi nhận thanh toán khi lập phiếu." });
+        var draft = await VoucherDraftService.CreateAsync(_db, "PN", userId, request);
+        return Ok(new { draft.Id, draft.Code, draft.Status });
+    }
+
+    [HttpPost("drafts/{id:int}/approve")]
+    [Authorize(Roles = UserRoles.Admin)]
+    public async Task<IActionResult> Approve(int id)
+    {
+        var draft = await _db.VoucherDrafts.FirstOrDefaultAsync(d => d.Id == id && d.Kind == "PN");
+        if (draft == null) return NotFound();
+        if (draft.Status != "Pending") return BadRequest(new { message = "Phiếu không còn chờ duyệt." });
+        var request = VoucherDraftService.Read<CreateStockInRequest>(draft);
+        return await Confirm(request, draft);
+    }
+
+    private async Task<IActionResult> Confirm(CreateStockInRequest request, VoucherDraft draft)
+    {
+        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
@@ -93,19 +113,58 @@ public class StockInsController : ControllerBase
             if (products.Count != productIds.Count)
                 return BadRequest(new { message = "Có sản phẩm không tồn tại trong hệ thống." });
 
+            var barcodes = request.Details
+                .Select(d => d.Barcode?.Trim())
+                .Where(b => !string.IsNullOrWhiteSpace(b))
+                .ToList();
+            if (barcodes.Count != barcodes.Distinct(StringComparer.OrdinalIgnoreCase).Count())
+                return BadRequest(new { message = "Mã vạch các lô trong cùng phiếu nhập không được trùng nhau." });
+
+            if (barcodes.Count > 0)
+            {
+                var existingBarcode = await _db.InventoryBatches
+                    .Where(b => barcodes.Contains(b.Barcode))
+                    .Select(b => b.Barcode)
+                    .FirstOrDefaultAsync();
+                if (existingBarcode != null)
+                    return BadRequest(new { message = $"Mã vạch '{existingBarcode}' đã tồn tại ở lô khác. Mỗi lô nhập phải có mã vạch riêng." });
+            }
+
             var totalAmount = request.Details.Sum(d => d.Quantity * d.ImportPrice);
+            if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
+                return StatusCode(403, new { message = "Thủ kho không được phép ghi nhận thanh toán khi lập phiếu." });
             if (request.PaidAmount > totalAmount)
                 return BadRequest(new { message = "Số tiền thanh toán ngay không được vượt quá tổng tiền phiếu nhập." });
 
-            var code = $"PN-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
+            var code = draft.Code;
             var importDate = request.ImportDate ?? DateTime.UtcNow;
 
             var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, importDate);
             if (periodErr != null) return BadRequest(new { message = periodErr });
 
+            PurchaseOrder? order = null;
+            if (request.PurchaseOrderId.HasValue)
+            {
+                order = await _db.PurchaseOrders.Include(o => o.Lines)
+                    .FirstOrDefaultAsync(o => o.Id == request.PurchaseOrderId.Value);
+                if (order == null || order.SupplierId != request.SupplierId || order.WarehouseId != request.WarehouseId || order.Status == "Received")
+                    return BadRequest(new { message = "Đơn mua hàng không phù hợp hoặc đã nhận đủ." });
+                var quantities = request.Details.GroupBy(d => d.ProductId).ToDictionary(g => g.Key, g => g.Sum(d => d.Quantity));
+                foreach (var (productId, quantity) in quantities)
+                {
+                    var line = order.Lines.FirstOrDefault(l => l.ProductId == productId);
+                    if (line == null || quantity > line.Quantity * line.Factor - line.ReceivedBaseQuantity)
+                        return BadRequest(new { message = "Số lượng nhập vượt số lượng còn lại của đơn mua hàng." });
+                    line.ReceivedBaseQuantity += quantity;
+                }
+                order.Revision++;
+                order.Status = order.Lines.All(l => l.ReceivedBaseQuantity >= l.Quantity * l.Factor) ? "Received" : "Partial";
+            }
+
             var stockIn = new StockIn
             {
                 Code = code,
+                PurchaseOrderId = request.PurchaseOrderId,
                 WarehouseId = request.WarehouseId,
                 SupplierId = request.SupplierId,
                 UserId = userId,
@@ -199,10 +258,28 @@ public class StockInsController : ControllerBase
                     note: $"Thanh toán ngay khi nhập kho {code}", stockInId: stockIn.Id, paymentId: payment.Id);
             }
 
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "CREATE_STOCK_IN",
+                EntityType = "StockIn",
+                EntityId = stockIn.Id.ToString(),
+                Details = $"Lập phiếu nhập {stockIn.Code}, tổng tiền {stockIn.TotalAmount:N0}",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+
+            await _db.SaveChangesAsync();
+            draft.Status = "Confirmed";
+            draft.VoucherId = stockIn.Id;
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
 
             return Ok(new { stockIn.Id, stockIn.Code, stockIn.TotalAmount, stockIn.PaidAmount });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
@@ -212,7 +289,7 @@ public class StockInsController : ControllerBase
     }
 
     [HttpPost("{id:int}/cancel")]
-    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]
+    [Authorize(Roles = UserRoles.Admin)]
     public async Task<IActionResult> Cancel(int id)
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -228,20 +305,38 @@ public class StockInsController : ControllerBase
             if (stockIn.Status == VoucherStatus.Cancelled)
                 return BadRequest(new { message = "Phiếu nhập này đã bị hủy trước đó." });
 
+            if (stockIn.ReturnedAmount > 0 || stockIn.PaidAmount > 0 || await _db.StockReturns.AnyAsync(r => r.StockInId == id))
+                return BadRequest(new { message = "Không thể hủy phiếu nhập đã trả hàng hoặc thanh toán." });
             var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, stockIn.ImportDate);
             if (periodErr != null) return BadRequest(new { message = periodErr });
 
             foreach (var detail in stockIn.Details)
             {
-                if (detail.InventoryBatch.RemainingQuantity < detail.Quantity)
+                if (detail.InventoryBatch.RemainingQuantity != detail.Quantity)
                 {
                     return BadRequest(new
                     {
                         message = $"Không thể hủy phiếu vì lô '{detail.InventoryBatch.BatchCode}' đã được xuất/chuyển kho một phần."
                     });
                 }
+                if (detail.InventoryBatch.ReservedQuantity > 0)
+                {
+                    return BadRequest(new
+                    {
+                        message = $"Không thể hủy phiếu vì lô '{detail.InventoryBatch.BatchCode}' đang có hàng giữ chỗ."
+                    });
+                }
             }
 
+            if (stockIn.PurchaseOrderId.HasValue)
+            {
+                var order = await _db.PurchaseOrders.Include(o => o.Lines)
+                    .FirstAsync(o => o.Id == stockIn.PurchaseOrderId.Value);
+                foreach (var group in stockIn.Details.GroupBy(d => d.ProductId))
+                    order.Lines.First(l => l.ProductId == group.Key).ReceivedBaseQuantity -= group.Sum(d => d.Quantity);
+                order.Revision++;
+                order.Status = order.Lines.All(l => l.ReceivedBaseQuantity == 0) ? "Open" : "Partial";
+            }
             stockIn.Status = VoucherStatus.Cancelled;
             var unpaid = Math.Max(0, stockIn.TotalAmount - stockIn.PaidAmount - stockIn.ReturnedAmount);
             if (unpaid > 0)
@@ -270,9 +365,24 @@ public class StockInsController : ControllerBase
                 });
             }
 
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "CANCEL_STOCK_IN",
+                EntityType = "StockIn",
+                EntityId = stockIn.Id.ToString(),
+                Details = $"Hủy phiếu nhập {stockIn.Code}",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return Ok(new { message = $"Đã hủy phiếu nhập {stockIn.Code}" });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {

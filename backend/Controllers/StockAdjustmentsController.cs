@@ -131,6 +131,11 @@ public class StockAdjustmentsController : ControllerBase
 
             return Ok(new { adjustment.Id, adjustment.Code });
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         catch (Exception ex)
         {
             await tx.RollbackAsync();

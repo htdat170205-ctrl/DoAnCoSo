@@ -1,0 +1,78 @@
+using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using WarehouseDebt.Api.Data;
+using WarehouseDebt.Api.Models;
+
+namespace WarehouseDebt.Api.Controllers;
+
+public record ConversionRequest(int UnitId, [Range(0.0001, 1000000)] decimal Factor);
+public record OrderLineRequest(int ProductId, int UnitId, [Range(0.0001, 100000000)] decimal Quantity,
+    [Range(0, 1000000000000)] decimal UnitPrice);
+public record OrderRequest(int SupplierId, int WarehouseId, string? Note,
+    [MinLength(1)] List<OrderLineRequest> Lines);
+
+[ApiController, Authorize, Route("api/purchaseorders")]
+public class PurchaseOrdersController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public PurchaseOrdersController(AppDbContext db) => _db = db;
+
+    [HttpGet("conversions")]
+    public async Task<IActionResult> Conversions() => Ok(await _db.ProductUnitConversions
+        .Select(c => new { c.ProductId, c.UnitId, UnitName = c.Unit.Name, c.Factor }).ToListAsync());
+
+    [HttpPut("conversions/{productId:int}")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]
+    public async Task<IActionResult> SetConversion(int productId, ConversionRequest request)
+    {
+        var product = await _db.Products.FindAsync(productId);
+        if (product == null || !await _db.Units.AnyAsync(u => u.Id == request.UnitId)) return NotFound();
+        if (product.UnitId == request.UnitId) return BadRequest(new { message = "Đơn vị cơ sở có hệ số 1." });
+        var conversion = await _db.ProductUnitConversions.FirstOrDefaultAsync(c => c.ProductId == productId && c.UnitId == request.UnitId);
+        if (conversion == null)
+        {
+            conversion = new ProductUnitConversion { ProductId = productId, UnitId = request.UnitId };
+            _db.ProductUnitConversions.Add(conversion);
+        }
+        conversion.Factor = request.Factor;
+        await _db.SaveChangesAsync();
+        return Ok(new { conversion.ProductId, conversion.UnitId, conversion.Factor });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> List() => Ok(await _db.PurchaseOrders.OrderByDescending(o => o.Id)
+        .Select(o => new { o.Id, o.Code, o.SupplierId, SupplierName = o.Supplier.Name, o.WarehouseId,
+            WarehouseName = o.Warehouse.Name, o.OrderDate, o.Status, o.Note,
+            Lines = o.Lines.Select(l => new { l.ProductId, ProductName = l.Product.Name, l.UnitId,
+                UnitName = l.Unit.Name, l.Factor, l.Quantity, l.ReceivedBaseQuantity, l.UnitPrice }) }).ToListAsync());
+
+    [HttpPost]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]
+    public async Task<IActionResult> Create(OrderRequest request)
+    {
+        if (!await _db.Suppliers.AnyAsync(s => s.Id == request.SupplierId) ||
+            !await _db.Warehouses.AnyAsync(w => w.Id == request.WarehouseId)) return BadRequest(new { message = "Kho hoặc nhà cung cấp không tồn tại." });
+        if (request.Lines.Select(l => l.ProductId).Distinct().Count() != request.Lines.Count)
+            return BadRequest(new { message = "Mỗi sản phẩm chỉ được xuất hiện một lần trong đơn." });
+        var order = new PurchaseOrder { Code = $"DM-{Guid.NewGuid():N}"[..24], SupplierId = request.SupplierId,
+            WarehouseId = request.WarehouseId, UserId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!), Note = request.Note };
+        foreach (var line in request.Lines)
+        {
+            var product = await _db.Products.FindAsync(line.ProductId);
+            if (product == null) return BadRequest(new { message = "Sản phẩm không tồn tại." });
+            var factor = product.UnitId == line.UnitId ? 1m : await _db.ProductUnitConversions
+                .Where(c => c.ProductId == line.ProductId && c.UnitId == line.UnitId).Select(c => (decimal?)c.Factor).FirstOrDefaultAsync();
+            if (factor == null) return BadRequest(new { message = "Chưa có hệ số quy đổi cho đơn vị này." });
+            if (decimal.Round(line.Quantity * factor.Value, 2) != line.Quantity * factor.Value)
+                return BadRequest(new { message = "Số lượng sau quy đổi phải có tối đa 2 chữ số thập phân." });
+            order.Lines.Add(new PurchaseOrderLine { ProductId = line.ProductId, UnitId = line.UnitId,
+                Factor = factor.Value, Quantity = line.Quantity, UnitPrice = line.UnitPrice });
+        }
+        _db.PurchaseOrders.Add(order);
+        await _db.SaveChangesAsync();
+        return Ok(new { order.Id, order.Code });
+    }
+}

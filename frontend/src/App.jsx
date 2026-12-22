@@ -1,3 +1,4 @@
+import PurchaseOrdersPage from './pages/PurchaseOrdersPage';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AppLayout from './components/AppLayout';
@@ -47,8 +48,9 @@ export default function App() {
             <Route path="warehouses" element={<WarehousesPage />} />
             <Route path="suppliers" element={<PartnersPage type="supplier" />} />
             <Route path="customers" element={<PartnersPage type="customer" />} />
-            <Route path="stock-in" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockInPage /></ProtectedRoute>} />
-            <Route path="stock-out" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockOutPage /></ProtectedRoute>} />
+            <Route path="purchase-orders" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><PurchaseOrdersPage /></ProtectedRoute>} />
+            <Route path="stock-in" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockInPage /></ProtectedRoute>} />
+            <Route path="stock-out" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockOutPage /></ProtectedRoute>} />
             <Route path="stock-transfers" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockTransfersPage /></ProtectedRoute>} />
             <Route path="stock-returns" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockReturnsPage /></ProtectedRoute>} />
             <Route path="stock-reservations" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockReservationsPage /></ProtectedRoute>} />

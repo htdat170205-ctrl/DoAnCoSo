@@ -56,6 +56,7 @@ export default function AppLayout() {
             icon: <ImportOutlined />,
             label: 'Quản lý kho',
             children: [
+              { key: '/purchase-orders', label: 'Đơn mua hàng & Quy đổi' },
               { key: '/stock-in', icon: <ImportOutlined />, label: 'Phiếu nhập kho' },
               { key: '/stock-out', icon: <ExportOutlined />, label: 'Phiếu xuất kho' },
               { key: '/stock-reservations', icon: <AuditOutlined />, label: 'Đặt hàng & Giữ chỗ' },
@@ -68,6 +69,8 @@ export default function AppLayout() {
           },
         ]
       : [
+          { key: '/stock-in', icon: <ImportOutlined />, label: 'Phiếu nhập kho' },
+          { key: '/stock-out', icon: <ExportOutlined />, label: 'Phiếu xuất kho' },
           { key: '/stock-card', icon: <HistoryOutlined />, label: 'Thẻ kho (Biến động)' },
         ]),
     ...(hasRole('Admin', 'Accountant')

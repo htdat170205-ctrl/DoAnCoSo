@@ -121,7 +121,7 @@ public class StockTransfersController : ControllerBase
                     SalePrice = srcBatch.SalePrice,
                     InitialQuantity = item.Quantity,
                     RemainingQuantity = item.Quantity,
-                    ImportDate = transferDate,
+                    ImportDate = srcBatch.ImportDate,
                     ExpiryDate = srcBatch.ExpiryDate
                 };
                 _db.InventoryBatches.Add(dstBatch);
@@ -172,6 +172,11 @@ public class StockTransfersController : ControllerBase
             await tx.CommitAsync();
 
             return Ok(new { transfer.Id, transfer.Code });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {

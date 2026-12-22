@@ -19,6 +19,9 @@ public class StockIn
     public int WarehouseId { get; set; }
     public Warehouse Warehouse { get; set; } = null!;
 
+    public int? PurchaseOrderId { get; set; }
+    public PurchaseOrder? PurchaseOrder { get; set; }
+
     public int SupplierId { get; set; }
     public Supplier Supplier { get; set; } = null!;
 

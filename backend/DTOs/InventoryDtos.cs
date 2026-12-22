@@ -18,7 +18,8 @@ public record CreateStockInRequest(
     [Range(0, double.MaxValue)] decimal PaidAmount,
     DateTime? DueDate,
     string? Note,
-    [MinLength(1, ErrorMessage = "Phải có ít nhất 1 sản phẩm")] List<StockInItemRequest> Details
+    [MinLength(1, ErrorMessage = "Phải có ít nhất 1 sản phẩm")] List<StockInItemRequest> Details,
+    int? PurchaseOrderId = null
 );
 
 public record StockOutItemRequest(

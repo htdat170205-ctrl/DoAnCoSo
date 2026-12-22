@@ -7,6 +7,10 @@ public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
+    public DbSet<ProductUnitConversion> ProductUnitConversions => Set<ProductUnitConversion>();
+    public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+    public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
+    public DbSet<VoucherDraft> VoucherDrafts => Set<VoucherDraft>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
     public DbSet<Category> Categories => Set<Category>();
@@ -38,6 +42,21 @@ public class AppDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Entity<ProductUnitConversion>().HasIndex(c => new { c.ProductId, c.UnitId }).IsUnique();
+        modelBuilder.Entity<PurchaseOrder>().HasIndex(o => o.Code).IsUnique();
+        modelBuilder.Entity<PurchaseOrder>().Property(o => o.Revision).IsConcurrencyToken();
+        modelBuilder.Entity<PurchaseOrder>().Property(o => o.Status).IsConcurrencyToken();
+        modelBuilder.Entity<PurchaseOrderLine>().Property(l => l.ReceivedBaseQuantity).IsConcurrencyToken();
+        modelBuilder.Entity<PurchaseOrderLine>().HasOne(l => l.PurchaseOrder).WithMany(o => o.Lines)
+            .HasForeignKey(l => l.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<StockIn>().Property(v => v.PaidAmount).IsConcurrencyToken();
+        modelBuilder.Entity<StockOut>().Property(v => v.PaidAmount).IsConcurrencyToken();
+        modelBuilder.Entity<StockIn>().Property(v => v.Status).IsConcurrencyToken();
+        modelBuilder.Entity<StockIn>().Property(v => v.ReturnedAmount).IsConcurrencyToken();
+        modelBuilder.Entity<StockOut>().Property(v => v.Status).IsConcurrencyToken();
+        modelBuilder.Entity<StockOut>().Property(v => v.ReturnedAmount).IsConcurrencyToken();
+        modelBuilder.Entity<VoucherDraft>().HasIndex(d => d.Code).IsUnique();
+        modelBuilder.Entity<VoucherDraft>().Property(d => d.Status).IsConcurrencyToken();
         modelBuilder.Entity<User>().HasIndex(u => u.Username).IsUnique();
         modelBuilder.Entity<Warehouse>().HasIndex(w => w.Code).IsUnique();
         modelBuilder.Entity<Category>().HasIndex(c => c.Name).IsUnique();
@@ -45,6 +64,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Product>().HasIndex(p => p.Sku).IsUnique();
         modelBuilder.Entity<InventoryBatch>().HasIndex(b => b.BatchCode).IsUnique();
         modelBuilder.Entity<InventoryBatch>().HasIndex(b => b.Barcode);
+        modelBuilder.Entity<InventoryBatch>().Property(b => b.RemainingQuantity).IsConcurrencyToken();
+        modelBuilder.Entity<InventoryBatch>().Property(b => b.ReservedQuantity).IsConcurrencyToken();
         modelBuilder.Entity<Supplier>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<Customer>().HasIndex(c => c.Code).IsUnique();
         modelBuilder.Entity<StockIn>().HasIndex(s => s.Code).IsUnique();

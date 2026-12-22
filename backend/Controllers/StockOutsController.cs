@@ -76,6 +76,26 @@ public class StockOutsController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateStockOutRequest request)
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
+            return StatusCode(403, new { message = "Thủ kho không được phép ghi nhận thanh toán khi lập phiếu." });
+        var draft = await VoucherDraftService.CreateAsync(_db, "PX", userId, request);
+        return Ok(new { draft.Id, draft.Code, draft.Status });
+    }
+
+    [HttpPost("drafts/{id:int}/approve")]
+    [Authorize(Roles = UserRoles.Admin)]
+    public async Task<IActionResult> Approve(int id)
+    {
+        var draft = await _db.VoucherDrafts.FirstOrDefaultAsync(d => d.Id == id && d.Kind == "PX");
+        if (draft == null) return NotFound();
+        if (draft.Status != "Pending") return BadRequest(new { message = "Phiếu không còn chờ duyệt." });
+        var request = VoucherDraftService.Read<CreateStockOutRequest>(draft);
+        return await Confirm(request, draft);
+    }
+
+    private async Task<IActionResult> Confirm(CreateStockOutRequest request, VoucherDraft draft)
+    {
+        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
@@ -86,8 +106,16 @@ public class StockOutsController : ControllerBase
             var customer = await _db.Customers.FindAsync(request.CustomerId);
             if (customer == null) return BadRequest(new { message = "Khách hàng không tồn tại." });
 
+            var modeInput = (request.ExportMode ?? "MANUAL").ToUpperInvariant();
+            if (modeInput is not ("MANUAL" or "FIFO" or "FEFO") ||
+                request.Details.Any(d => modeInput == "MANUAL" ? !d.InventoryBatchId.HasValue : !d.ProductId.HasValue))
+                return BadRequest(new { message = "Chế độ xuất hoặc dòng hàng không hợp lệ." });
+            if (request.Details.Select(d => modeInput == "MANUAL" ? d.InventoryBatchId : d.ProductId).Distinct().Count() != request.Details.Count)
+                return BadRequest(new { message = "Mỗi lô hoặc sản phẩm chỉ được xuất hiện một lần theo chế độ xuất." });
             var allocatedLines = new List<(InventoryBatch batch, decimal qty, decimal unitPrice)>();
             var mode = (request.ExportMode ?? "MANUAL").ToUpperInvariant();
+            if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
+                return StatusCode(403, new { message = "Thủ kho không được phép ghi nhận thanh toán khi lập phiếu." });
 
             if (mode is "FIFO" or "FEFO")
             {
@@ -96,8 +124,12 @@ public class StockOutsController : ControllerBase
                 if (prodIds.Count == 0 || products.Count != prodIds.Count)
                     return BadRequest(new { message = "Chế độ FIFO/FEFO yêu cầu chọn sản phẩm hợp lệ." });
 
+                var now = DateTime.UtcNow;
                 var warehouseBatches = await _db.InventoryBatches
-                    .Where(b => b.WarehouseId == request.WarehouseId && prodIds.Contains(b.ProductId) && (b.RemainingQuantity - b.ReservedQuantity) > 0)
+                    .Where(b => b.WarehouseId == request.WarehouseId
+                        && prodIds.Contains(b.ProductId)
+                        && (b.RemainingQuantity - b.ReservedQuantity) > 0
+                        && (!b.ExpiryDate.HasValue || b.ExpiryDate.Value >= now))
                     .ToListAsync();
 
                 foreach (var item in request.Details)
@@ -136,9 +168,12 @@ public class StockOutsController : ControllerBase
                 if (batchIds.Count == 0 || batches.Count != batchIds.Count)
                     return BadRequest(new { message = "Có lô hàng không tồn tại hoặc không thuộc kho đã chọn." });
 
+                var now = DateTime.UtcNow;
                 foreach (var item in request.Details)
                 {
                     var b = batches[item.InventoryBatchId!.Value];
+                    if (b.ExpiryDate.HasValue && b.ExpiryDate.Value < now)
+                        return BadRequest(new { message = $"Lô '{b.BatchCode}' ({b.Product.Name}) đã hết hạn sử dụng, không thể xuất bán." });
                     if (b.AvailableQuantity < item.Quantity)
                         return BadRequest(new { message = $"Lô '{b.BatchCode}' ({b.Product.Name}) không đủ tồn khả dụng (Khả dụng: {b.AvailableQuantity}, Xuất: {item.Quantity})." });
 
@@ -156,7 +191,7 @@ public class StockOutsController : ControllerBase
             if (customer.DebtLimit > 0 && customer.CurrentDebt + unpaid > customer.DebtLimit)
                 return BadRequest(new { message = $"Khách hàng '{customer.Name}' vượt hạn mức công nợ ({customer.CurrentDebt + unpaid:N0} > {customer.DebtLimit:N0})." });
 
-            var code = $"PX-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
+            var code = draft.Code;
             var exportDate = request.ExportDate ?? DateTime.UtcNow;
 
             var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, exportDate);
@@ -235,10 +270,28 @@ public class StockOutsController : ControllerBase
                     note: $"Thanh toán ngay khi xuất kho {code}", stockOutId: stockOut.Id, paymentId: payment.Id);
             }
 
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "CREATE_STOCK_OUT",
+                EntityType = "StockOut",
+                EntityId = stockOut.Id.ToString(),
+                Details = $"Lập phiếu xuất {stockOut.Code}, tổng tiền {stockOut.TotalAmount:N0}",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+
+            await _db.SaveChangesAsync();
+            draft.Status = "Confirmed";
+            draft.VoucherId = stockOut.Id;
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
 
             return Ok(new { stockOut.Id, stockOut.Code, stockOut.TotalAmount, stockOut.PaidAmount });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
@@ -248,7 +301,7 @@ public class StockOutsController : ControllerBase
     }
 
     [HttpPost("{id:int}/cancel")]
-    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]
+    [Authorize(Roles = UserRoles.Admin)]
     public async Task<IActionResult> Cancel(int id)
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -261,6 +314,10 @@ public class StockOutsController : ControllerBase
                 .FirstOrDefaultAsync(s => s.Id == id);
 
             if (stockOut == null) return NotFound();
+            if (stockOut.ReturnedAmount > 0 || await _db.StockReturns.AnyAsync(r => r.StockOutId == id))
+                return BadRequest(new { message = "Không thể hủy phiếu xuất đã có hàng trả. Tồn kho của hàng trả đã được cập nhật." });
+            if (stockOut.PaidAmount > 0)
+                return BadRequest(new { message = "Không thể hủy phiếu xuất đã ghi nhận thanh toán." });
             if (stockOut.Status == VoucherStatus.Cancelled)
                 return BadRequest(new { message = "Phiếu xuất này đã bị hủy trước đó." });
 
@@ -295,9 +352,24 @@ public class StockOutsController : ControllerBase
                 });
             }
 
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "CANCEL_STOCK_OUT",
+                EntityType = "StockOut",
+                EntityId = stockOut.Id.ToString(),
+                Details = $"Hủy phiếu xuất {stockOut.Code}",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return Ok(new { message = $"Đã hủy phiếu xuất {stockOut.Code} và hoàn trả tồn kho." });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {

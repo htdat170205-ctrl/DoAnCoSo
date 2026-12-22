@@ -98,18 +98,19 @@ public class ReportsController : ControllerBase
             .Take(5)
             .ToListAsync();
 
+        var isWarehouse = User.IsInRole(Models.UserRoles.Warehouse);
         return Ok(new
         {
             totalRevenue,
             totalImport,
-            totalReceivable,
-            totalPayable,
+            totalReceivable = isWarehouse ? 0m : totalReceivable,
+            totalPayable = isWarehouse ? 0m : totalPayable,
             lowStockCount = lowStockProducts.Count,
             lowStockProducts,
             nearExpiryCount = nearExpiryBatches.Count,
             nearExpiryBatches,
-            overdueReceivableCount,
-            overduePayableCount,
+            overdueReceivableCount = isWarehouse ? 0 : overdueReceivableCount,
+            overduePayableCount = isWarehouse ? 0 : overduePayableCount,
             monthlyChart,
             topProducts
         });
@@ -227,6 +228,7 @@ public class ReportsController : ControllerBase
     }
 
     [HttpGet("debts/export-excel")]
+    [Authorize(Roles = $"{Models.UserRoles.Admin},{Models.UserRoles.Accountant}")]
     public async Task<IActionResult> ExportDebtsExcel()
     {
         var customers = await _db.Customers.OrderByDescending(c => c.CurrentDebt).ToListAsync();

@@ -27,7 +27,8 @@ public class ReplenishmentController : ControllerBase
         lookbackDays = Math.Clamp(lookbackDays, 7, 365);
         leadTimeDays = Math.Clamp(leadTimeDays, 1, 60);
 
-        var startDate = DateTime.UtcNow.Date.AddDays(-(lookbackDays - 1));
+        var now = DateTime.UtcNow;
+        var startDate = now.Date.AddDays(-(lookbackDays - 1));
         var products = await _db.Products
             .Include(p => p.Unit)
             .Include(p => p.Batches)
@@ -65,7 +66,9 @@ public class ReplenishmentController : ControllerBase
                 ? p.Batches.Where(b => b.WarehouseId == warehouseId.Value).ToList()
                 : p.Batches.ToList();
 
-            var available = batches.Sum(b => Math.Max(0m, b.RemainingQuantity - b.ReservedQuantity));
+            var available = batches
+                .Where(b => !b.ExpiryDate.HasValue || b.ExpiryDate.Value >= now)
+                .Sum(b => Math.Max(0m, b.RemainingQuantity - b.ReservedQuantity));
             var reserved = batches.Sum(b => b.ReservedQuantity);
 
             var lastImp = lastImports.FirstOrDefault(x => x.ProductId == p.Id);

@@ -1,21 +1,31 @@
+import UnitSelector, { convertLines } from '../components/UnitSelector';
+import PendingVouchers from '../components/PendingVouchers';
 import { useEffect, useState } from 'react';
 import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Radio, Popconfirm, message, Typography, Divider } from 'antd';
 import { PlusOutlined, DeleteOutlined, PrinterOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { formatCurrency } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
 
 export default function StockOutPage() {
+  const { hasRole } = useAuth();
+  const canCreate = hasRole('Admin', 'Warehouse');
+  const canCancel = hasRole('Admin');
+  const canRecordPayment = hasRole('Admin');
+  const [draftVersion, setDraftVersion] = useState(0);
   const [list, setList] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
+  const [conversions, setConversions] = useState([]);
   const [batches, setBatches] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState(null);
   const [exportMode, setExportMode] = useState('FEFO');
   const [form] = Form.useForm();
+  const detailValues = Form.useWatch('details', { form, preserve: true }) || [];
 
   const loadData = async () => {
     const [soRes, wRes, cRes, pRes, bRes] = await Promise.all([
@@ -29,6 +39,7 @@ export default function StockOutPage() {
     setWarehouses(wRes.data);
     setCustomers(cRes.data);
     setProducts(pRes.data);
+    setConversions((await client.get('/purchaseorders/conversions')).data);
     setBatches(bRes.data);
   };
 
@@ -49,15 +60,17 @@ export default function StockOutPage() {
         paidAmount: values.paidAmount || 0,
         note: values.note,
         exportMode,
-        details: values.details,
+        details: convertLines(values.details, d => exportMode === 'MANUAL'
+          ? batches.find(b => b.id === d.inventoryBatchId)?.productId : d.productId, conversions, ['unitPrice']),
       };
       await client.post('/stockouts', payload);
-      message.success('Tạo phiếu xuất kho thành công!');
+      message.success('Đã lưu phiếu xuất chờ duyệt.');
+      setDraftVersion(v => v + 1);
       setModalOpen(false);
       form.resetFields();
       loadData();
     } catch (err) {
-      message.error(err.response?.data?.message || 'Lỗi tạo phiếu xuất');
+      message.error(err.response?.data?.message || err.message || 'Lỗi tạo phiếu xuất');
     }
   };
 
@@ -89,14 +102,19 @@ export default function StockOutPage() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
         <Title level={4} style={{ margin: 0 }}>Phiếu Xuất Kho (FEFO / FIFO / Chọn Lô)</Title>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-          setSelectedWarehouseId(null);
-          setExportMode('FEFO');
-          form.setFieldsValue({ exportDate: dayjs(), paidAmount: 0, details: [{ quantity: 1 }] });
-          setModalOpen(true);
-        }}>Tạo phiếu xuất</Button>
+        {canCreate && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+            setSelectedWarehouseId(null);
+            setExportMode('FEFO');
+            form.setFieldsValue({ exportDate: dayjs(), paidAmount: 0, details: [{ quantity: 1 }] });
+            setModalOpen(true);
+          }}>Tạo phiếu xuất</Button>
+        )}
       </div>
 
+      <PendingVouchers kind="PX" products={products} warehouses={warehouses} partners={customers}
+        refreshKey={draftVersion} onChanged={loadData} />
+      <h3>Phiếu đã duyệt và đã hủy</h3>
       <Table
         dataSource={list}
         rowKey="id"
@@ -146,7 +164,7 @@ export default function StockOutPage() {
             render: (_, r) => (
               <Space>
                 <Button size="small" icon={<PrinterOutlined />} title="In phiếu PDF" onClick={() => handlePrintPdf(r.id, r.code)} />
-                {r.status !== 'Cancelled' && (
+                {canCancel && r.status !== 'Cancelled' && (
                   <Popconfirm title="Hủy phiếu xuất này và hoàn tồn kho?" onConfirm={() => handleCancelVoucher(r.id)}>
                     <Button size="small" danger icon={<StopOutlined />} title="Hủy phiếu" />
                   </Popconfirm>
@@ -208,6 +226,7 @@ export default function StockOutPage() {
                             if (batch) {
                               const details = form.getFieldValue('details');
                               details[name].unitPrice = batch.salePrice;
+                              details[name].inputUnitId = undefined;
                               form.setFieldsValue({ details });
                             }
                           }}
@@ -218,6 +237,10 @@ export default function StockOutPage() {
                         <Select
                           showSearch
                           optionFilterProp="label"
+                          onChange={() => {
+                            form.setFieldValue(['details', name, 'inputUnitId'], undefined);
+                            form.setFieldValue(['details', name, 'unitPrice'], undefined);
+                          }}
                           placeholder={selectedWarehouseId ? 'Chọn sản phẩm (tự động trừ lô)' : 'Chọn Kho xuất trước'}
                           disabled={!selectedWarehouseId}
                           options={products.map((p) => ({
@@ -227,8 +250,12 @@ export default function StockOutPage() {
                         />
                       </Form.Item>
                     )}
+                    <Form.Item {...restField} name={[name, 'inputUnitId']} hidden><Input /></Form.Item>
+                    <UnitSelector form={form} index={name} productId={exportMode === 'MANUAL'
+                      ? batches.find(b => b.id === detailValues[name]?.inventoryBatchId)?.productId : detailValues[name]?.productId}
+                      products={products} conversions={conversions} priceFields={['unitPrice']} />
                     <Form.Item {...restField} name={[name, 'quantity']} rules={[{ required: true }]}>
-                      <InputNumber min={1} placeholder="SL" style={{ width: 90 }} />
+                      <InputNumber min={0.01} placeholder="SL" style={{ width: 90 }} />
                     </Form.Item>
                     <Form.Item {...restField} name={[name, 'unitPrice']}>
                       <InputNumber min={0} placeholder={exportMode === 'MANUAL' ? 'Giá xuất' : 'Giá bán (để trống lấy theo lô)'} style={{ width: 190 }} />
@@ -244,9 +271,11 @@ export default function StockOutPage() {
           </Form.List>
 
           <Space style={{ width: '100%', marginTop: 16 }} size="middle" wrap>
-            <Form.Item name="paidAmount" label="Khách trả ngay (VNĐ)">
-              <InputNumber min={0} style={{ width: 200 }} />
-            </Form.Item>
+            {canRecordPayment && (
+              <Form.Item name="paidAmount" label="Khách trả ngay (VNĐ)">
+                <InputNumber min={0} style={{ width: 200 }} />
+              </Form.Item>
+            )}
             <Form.Item name="dueDate" label="Hạn thanh toán công nợ">
               <DatePicker style={{ width: 200 }} />
             </Form.Item>

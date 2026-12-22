@@ -99,9 +99,17 @@ public class StockReservationsController : ControllerBase
                 Note = request.Note?.Trim()
             };
 
+            var now = DateTime.UtcNow;
             foreach (var item in request.Details)
             {
                 var batch = batches[item.InventoryBatchId];
+                if (batch.ExpiryDate.HasValue && batch.ExpiryDate.Value < now)
+                {
+                    return BadRequest(new
+                    {
+                        message = $"Lô '{batch.BatchCode}' đã hết hạn sử dụng, không thể giữ chỗ."
+                    });
+                }
                 if (batch.AvailableQuantity < item.Quantity)
                 {
                     return BadRequest(new
@@ -127,6 +135,11 @@ public class StockReservationsController : ControllerBase
             await tx.CommitAsync();
 
             return Ok(new { reservation.Id, reservation.Code });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
@@ -220,6 +233,11 @@ public class StockReservationsController : ControllerBase
 
             return Ok(new { message = $"Đã xuất kho thành công phiếu {outCode}", stockOutId = stockOut.Id });
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
@@ -252,6 +270,11 @@ public class StockReservationsController : ControllerBase
             await tx.CommitAsync();
 
             return Ok(new { message = $"Đã hủy đơn giữ chỗ {reservation.Code} và giải phóng tồn kho." });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
