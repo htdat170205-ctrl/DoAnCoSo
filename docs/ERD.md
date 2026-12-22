@@ -17,6 +17,9 @@ erDiagram
     User ||--o{ StockReturn : "creates"
     User ||--o{ StockAdjustment : "creates"
     User ||--o{ Payment : "records"
+    User ||--o{ DebtLedgerEntry : "logs_debt"
+    User ||--o{ AccountingPeriod : "locks"
+    User ||--o{ AuditLog : "audits"
     User ||--o{ StockCardEntry : "logs"
 
     Warehouse ||--o{ InventoryBatch : "stores"
@@ -40,6 +43,11 @@ erDiagram
     Customer ||--o{ StockReservation : "reserves"
     Customer ||--o{ StockReturn : "returns"
     Customer ||--o{ Payment : "pays"
+    Customer ||--o{ DebtLedgerEntry : "has_ledger"
+    Supplier ||--o{ DebtLedgerEntry : "has_ledger"
+    Payment ||--|{ PaymentAllocation : "allocates"
+    StockOut ||--o{ PaymentAllocation : "settled_by"
+    StockIn ||--o{ PaymentAllocation : "settled_by"
 
     StockIn ||--|{ StockInDetail : "contains"
     InventoryBatch ||--o| StockInDetail : "created_from"
@@ -96,6 +104,7 @@ erDiagram
         datetime ImportDate
         decimal TotalAmount
         decimal PaidAmount
+        decimal ReturnedAmount
         datetime DueDate
         string Status "Confirmed | Cancelled"
     }
@@ -109,6 +118,7 @@ erDiagram
         datetime ExportDate
         decimal TotalAmount
         decimal PaidAmount
+        decimal ReturnedAmount
         datetime DueDate
         string Status "Confirmed | Cancelled"
     }
@@ -158,5 +168,47 @@ erDiagram
         decimal Amount
         datetime PaymentDate
         string PaymentMethod
+    }
+
+    PaymentAllocation {
+        int Id PK
+        int PaymentId FK
+        int StockOutId FK
+        int StockInId FK
+        decimal Amount
+    }
+
+    DebtLedgerEntry {
+        int Id PK
+        string TargetType "Customer | Supplier"
+        int CustomerId FK
+        int SupplierId FK
+        string EntryType
+        string ReferenceCode
+        decimal DebitAmount
+        decimal CreditAmount
+        decimal BalanceAfter
+        datetime EntryDate
+    }
+
+    AccountingPeriod {
+        int Id PK
+        int Year
+        int Month
+        string PeriodKey UK
+        bool IsLocked
+        datetime LockedAt
+        int LockedByUserId FK
+    }
+
+    AuditLog {
+        int Id PK
+        int UserId FK
+        string Action
+        string EntityType
+        string EntityId
+        string Details
+        string IpAddress
+        datetime CreatedAt
     }
 ```

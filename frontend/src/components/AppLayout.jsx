@@ -75,7 +75,10 @@ export default function AppLayout() {
       : []),
     { key: '/reports', icon: <BarChartOutlined />, label: 'Báo cáo & Xuất file' },
     ...(hasRole('Admin')
-      ? [{ key: '/users', icon: <TeamOutlined />, label: 'Người dùng & Phân quyền' }]
+      ? [
+          { key: '/users', icon: <TeamOutlined />, label: 'Người dùng & Phân quyền' },
+          { key: '/audit-logs', icon: <HistoryOutlined />, label: 'Nhật ký kiểm toán' },
+        ]
       : []),
   ];
 

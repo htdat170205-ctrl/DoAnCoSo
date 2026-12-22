@@ -70,4 +70,27 @@ public class UsersController : ControllerBase
 
         return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt));
     }
+
+    [HttpGet("audit-logs")]
+    public async Task<IActionResult> GetAuditLogs()
+    {
+        var logs = await _db.AuditLogs
+            .Include(l => l.User)
+            .OrderByDescending(l => l.CreatedAt)
+            .Take(200)
+            .Select(l => new
+            {
+                l.Id,
+                l.Action,
+                l.EntityType,
+                l.EntityId,
+                l.Details,
+                l.IpAddress,
+                l.CreatedAt,
+                Username = l.User != null ? l.User.Username : "system",
+                FullName = l.User != null ? l.User.FullName : "Hệ thống"
+            })
+            .ToListAsync();
+        return Ok(logs);
+    }
 }
