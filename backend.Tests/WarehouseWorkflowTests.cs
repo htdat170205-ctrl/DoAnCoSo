@@ -318,6 +318,56 @@ public class WarehouseWorkflowTests : IDisposable
         Assert.IsType<BadRequestObjectResult>(blockedPay);
     }
 
+    [Fact]
+    public async Task CreditScoring_EvaluatesRiskyVsReliableCustomer_AndAppliesSuggestedLimit()
+    {
+        var inCtrl = new StockInsController(_db);
+        AttachUser(inCtrl);
+        await inCtrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
+            new List<StockInItemRequest> { new(1, "BC-AI", 100, 100000, 120000, null) }));
+
+        var outCtrl = new StockOutsController(_db);
+        AttachUser(outCtrl);
+        // KH1 có 2 hóa đơn quá hạn chưa trả -> điểm thấp, cảnh báo FREEZE/DECREASE
+        await outCtrl.Create(new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-50), 0, DateTime.UtcNow.AddDays(-35), null, "MANUAL",
+            new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 10, UnitPrice: 120000) }));
+        await outCtrl.Create(new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-30), 0, DateTime.UtcNow.AddDays(-15), null, "MANUAL",
+            new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 15, UnitPrice: 120000) }));
+
+        // Tạo KH2 uy tín: thanh toán ngay đầy đủ, không trễ hạn
+        var cust2 = new Customer { Code = "KH2", Name = "Khách hàng Uy Tín", DebtLimit = 20000000 };
+        _db.Customers.Add(cust2);
+        await _db.SaveChangesAsync();
+
+        await outCtrl.Create(new CreateStockOutRequest(1, cust2.Id, DateTime.UtcNow.AddDays(-5), 2400000, DateTime.UtcNow.AddDays(10), null, "MANUAL",
+            new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 20, UnitPrice: 120000) }));
+
+        var scoreCtrl = new CreditScoringController(_db);
+        AttachUser(scoreCtrl);
+
+        var actionResult = await scoreCtrl.GetCustomerScores();
+        var okResult = Assert.IsType<OkObjectResult>(actionResult.Result);
+        var scores = Assert.IsAssignableFrom<IEnumerable<WarehouseDebt.Api.Services.CreditScoreResult>>(okResult.Value).ToList();
+
+        var risky = scores.First(s => s.PartnerId == 1);
+        var reliable = scores.First(s => s.PartnerId == cust2.Id);
+
+        Assert.True(reliable.ReliabilityScore > risky.ReliabilityScore);
+        Assert.Equal(2, risky.OverdueCount);
+        Assert.NotEmpty(risky.Reasons);
+        Assert.Equal(5, risky.Contributions.Count);
+        Assert.True(risky.RecommendationAction is "DECREASE" or "FREEZE");
+
+        // Áp dụng hạn mức đề xuất cho KH2
+        var applyRes = await scoreCtrl.ApplyLimit(new ApplyCreditLimitRequest(
+            PaymentTargetTypes.Customer, cust2.Id, reliable.SuggestedDebtLimit, "Test apply"));
+        Assert.IsType<OkObjectResult>(applyRes);
+
+        var updatedCust2 = await _db.Customers.FindAsync(cust2.Id);
+        Assert.Equal(reliable.SuggestedDebtLimit, updatedCust2!.DebtLimit);
+        Assert.True(await _db.AuditLogs.AnyAsync(a => a.Action == "ApplyCreditLimit" && a.EntityId == "KH2"));
+    }
+
     public void Dispose()
     {
         _db.Dispose();

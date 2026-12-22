@@ -70,7 +70,10 @@ export default function AppLayout() {
           { key: '/stock-card', icon: <HistoryOutlined />, label: 'Thẻ kho (Biến động)' },
         ]),
     ...(hasRole('Admin', 'Accountant')
-      ? [{ key: '/debts', icon: <DollarOutlined />, label: 'Quản lý công nợ' }]
+      ? [
+          { key: '/debts', icon: <DollarOutlined />, label: 'Quản lý công nợ' },
+          { key: '/credit-scoring', icon: <BarChartOutlined />, label: 'Chấm điểm & Hạn mức AI' },
+        ]
       : []),
     { key: '/reports', icon: <BarChartOutlined />, label: 'Báo cáo & Xuất file' },
     ...(hasRole('Admin')

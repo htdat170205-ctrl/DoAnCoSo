@@ -15,6 +15,7 @@ import StockReservationsPage from './pages/StockReservationsPage';
 import StockAdjustmentPage from './pages/StockAdjustmentPage';
 import StockCardPage from './pages/StockCardPage';
 import DebtsPage from './pages/DebtsPage';
+import CreditScoringPage from './pages/CreditScoringPage';
 import ReportsPage from './pages/ReportsPage';
 import UsersPage from './pages/UsersPage';
 
@@ -53,6 +54,7 @@ export default function App() {
             <Route path="stock-adjustments" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockAdjustmentPage /></ProtectedRoute>} />
             <Route path="stock-card" element={<StockCardPage />} />
             <Route path="debts" element={<ProtectedRoute roles={['Admin', 'Accountant']}><DebtsPage /></ProtectedRoute>} />
+            <Route path="credit-scoring" element={<ProtectedRoute roles={['Admin', 'Accountant']}><CreditScoringPage /></ProtectedRoute>} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="users" element={<ProtectedRoute roles={['Admin']}><UsersPage /></ProtectedRoute>} />
           </Route>
