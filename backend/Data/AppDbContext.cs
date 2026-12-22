@@ -1,0 +1,100 @@
+using Microsoft.EntityFrameworkCore;
+using WarehouseDebt.Api.Models;
+
+namespace WarehouseDebt.Api.Data;
+
+public class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Warehouse> Warehouses => Set<Warehouse>();
+    public DbSet<Category> Categories => Set<Category>();
+    public DbSet<Unit> Units => Set<Unit>();
+    public DbSet<Product> Products => Set<Product>();
+    public DbSet<InventoryBatch> InventoryBatches => Set<InventoryBatch>();
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<StockIn> StockIns => Set<StockIn>();
+    public DbSet<StockInDetail> StockInDetails => Set<StockInDetail>();
+    public DbSet<StockOut> StockOuts => Set<StockOut>();
+    public DbSet<StockOutDetail> StockOutDetails => Set<StockOutDetail>();
+    public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
+    public DbSet<StockTransferDetail> StockTransferDetails => Set<StockTransferDetail>();
+    public DbSet<StockAdjustment> StockAdjustments => Set<StockAdjustment>();
+    public DbSet<StockAdjustmentDetail> StockAdjustmentDetails => Set<StockAdjustmentDetail>();
+    public DbSet<StockReturn> StockReturns => Set<StockReturn>();
+    public DbSet<StockReturnDetail> StockReturnDetails => Set<StockReturnDetail>();
+    public DbSet<StockReservation> StockReservations => Set<StockReservation>();
+    public DbSet<StockReservationDetail> StockReservationDetails => Set<StockReservationDetail>();
+    public DbSet<StockCardEntry> StockCardEntries => Set<StockCardEntry>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentAllocation> PaymentAllocations => Set<PaymentAllocation>();
+    public DbSet<DebtLedgerEntry> DebtLedgerEntries => Set<DebtLedgerEntry>();
+    public DbSet<AccountingPeriod> AccountingPeriods => Set<AccountingPeriod>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<User>().HasIndex(u => u.Username).IsUnique();
+        modelBuilder.Entity<Warehouse>().HasIndex(w => w.Code).IsUnique();
+        modelBuilder.Entity<Category>().HasIndex(c => c.Name).IsUnique();
+        modelBuilder.Entity<Unit>().HasIndex(u => u.Name).IsUnique();
+        modelBuilder.Entity<Product>().HasIndex(p => p.Sku).IsUnique();
+        modelBuilder.Entity<InventoryBatch>().HasIndex(b => b.BatchCode).IsUnique();
+        modelBuilder.Entity<InventoryBatch>().HasIndex(b => b.Barcode);
+        modelBuilder.Entity<Supplier>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<Customer>().HasIndex(c => c.Code).IsUnique();
+        modelBuilder.Entity<StockIn>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<StockOut>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<StockTransfer>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<StockAdjustment>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<StockReturn>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<StockReservation>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<Payment>().HasIndex(p => p.Code).IsUnique();
+        modelBuilder.Entity<AccountingPeriod>().HasIndex(p => p.PeriodKey).IsUnique();
+
+        foreach (var relationship in modelBuilder.Model.GetEntityTypes().SelectMany(e => e.GetForeignKeys()))
+        {
+            relationship.DeleteBehavior = DeleteBehavior.Restrict;
+        }
+
+        modelBuilder.Entity<StockInDetail>()
+            .HasOne(d => d.StockIn)
+            .WithMany(s => s.Details)
+            .HasForeignKey(d => d.StockInId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<StockOutDetail>()
+            .HasOne(d => d.StockOut)
+            .WithMany(s => s.Details)
+            .HasForeignKey(d => d.StockOutId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<StockTransferDetail>()
+            .HasOne(d => d.StockTransfer)
+            .WithMany(s => s.Details)
+            .HasForeignKey(d => d.StockTransferId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<StockAdjustmentDetail>()
+            .HasOne(d => d.StockAdjustment)
+            .WithMany(s => s.Details)
+            .HasForeignKey(d => d.StockAdjustmentId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<StockReturnDetail>()
+            .HasOne(d => d.StockReturn)
+            .WithMany(s => s.Details)
+            .HasForeignKey(d => d.StockReturnId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<StockReservationDetail>()
+            .HasOne(d => d.StockReservation)
+            .WithMany(s => s.Details)
+            .HasForeignKey(d => d.StockReservationId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

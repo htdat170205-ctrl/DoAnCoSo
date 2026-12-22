@@ -1,0 +1,6 @@
+@WarehouseDebt.Api_HostAddress = http://localhost:5093
+
+GET {{WarehouseDebt.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

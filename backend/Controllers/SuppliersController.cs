@@ -1,0 +1,76 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using WarehouseDebt.Api.Data;
+using WarehouseDebt.Api.DTOs;
+using WarehouseDebt.Api.Models;
+
+namespace WarehouseDebt.Api.Controllers;
+
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+public class SuppliersController : ControllerBase
+{
+    private readonly AppDbContext _db;
+    public SuppliersController(AppDbContext db) => _db = db;
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll() =>
+        Ok(await _db.Suppliers.OrderBy(s => s.Id).ToListAsync());
+
+    [HttpPost]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant},{UserRoles.Warehouse}")]
+    public async Task<IActionResult> Create([FromBody] PartnerRequest request)
+    {
+        if (await _db.Suppliers.AnyAsync(s => s.Code == request.Code))
+            return BadRequest(new { message = "Mã nhà cung cấp đã tồn tại." });
+
+        var entity = new Supplier
+        {
+            Code = request.Code.Trim(),
+            Name = request.Name.Trim(),
+            Phone = request.Phone?.Trim(),
+            Email = request.Email?.Trim(),
+            Address = request.Address?.Trim(),
+            DebtLimit = request.DebtLimit
+        };
+        _db.Suppliers.Add(entity);
+        await _db.SaveChangesAsync();
+        return Ok(entity);
+    }
+
+    [HttpPut("{id:int}")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant},{UserRoles.Warehouse}")]
+    public async Task<IActionResult> Update(int id, [FromBody] PartnerRequest request)
+    {
+        var entity = await _db.Suppliers.FindAsync(id);
+        if (entity == null) return NotFound();
+
+        if (await _db.Suppliers.AnyAsync(s => s.Code == request.Code && s.Id != id))
+            return BadRequest(new { message = "Mã nhà cung cấp đã tồn tại." });
+
+        entity.Code = request.Code.Trim();
+        entity.Name = request.Name.Trim();
+        entity.Phone = request.Phone?.Trim();
+        entity.Email = request.Email?.Trim();
+        entity.Address = request.Address?.Trim();
+        entity.DebtLimit = request.DebtLimit;
+        await _db.SaveChangesAsync();
+        return Ok(entity);
+    }
+
+    [HttpDelete("{id:int}")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var entity = await _db.Suppliers.FindAsync(id);
+        if (entity == null) return NotFound();
+        if (await _db.StockIns.AnyAsync(s => s.SupplierId == id))
+            return BadRequest(new { message = "Không thể xóa nhà cung cấp đã có phiếu nhập." });
+
+        _db.Suppliers.Remove(entity);
+        await _db.SaveChangesAsync();
+        return NoContent();
+    }
+}

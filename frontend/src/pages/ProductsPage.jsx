@@ -1,0 +1,189 @@
+import { useEffect, useState } from 'react';
+import { Table, Button, Space, Modal, Form, Input, InputNumber, Select, Tag, Switch, message, Popconfirm, Typography } from 'antd';
+import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
+import client, { formatCurrency } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+
+const { Title } = Typography;
+
+export default function ProductsPage() {
+  const { hasRole } = useAuth();
+  const canEdit = hasRole('Admin', 'Warehouse');
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [units, setUnits] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
+  const [warehouseId, setWarehouseId] = useState(null);
+  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form] = Form.useForm();
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [pRes, cRes, uRes, wRes] = await Promise.all([
+        client.get('/products', { params: { warehouseId, search: search || undefined, lowStockOnly } }),
+        client.get('/categories'),
+        client.get('/units'),
+        client.get('/warehouses'),
+      ]);
+      setProducts(pRes.data);
+      setCategories(cRes.data);
+      setUnits(uRes.data);
+      setWarehouses(wRes.data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [warehouseId, lowStockOnly]);
+
+  const openModal = (record = null) => {
+    setEditing(record);
+    form.setFieldsValue(record || { minStockLevel: 10, isActive: true });
+    setModalOpen(true);
+  };
+
+  const handleSave = async (values) => {
+    try {
+      if (editing) {
+        await client.put(`/products/${editing.id}`, values);
+        message.success('Cập nhật sản phẩm thành công');
+      } else {
+        await client.post('/products', values);
+        message.success('Thêm sản phẩm thành công');
+      }
+      setModalOpen(false);
+      loadData();
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Lỗi lưu sản phẩm');
+    }
+  };
+
+  const handleDelete = async (id) => {
+    try {
+      await client.delete(`/products/${id}`);
+      message.success('Đã xóa sản phẩm');
+      loadData();
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Không thể xóa');
+    }
+  };
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
+        <Title level={4} style={{ margin: 0 }}>Danh mục Sản phẩm & Tồn kho theo Lô</Title>
+        <Space wrap>
+          <Input.Search placeholder="Tìm SKU hoặc tên..." value={search} onChange={(e) => setSearch(e.target.value)} onSearch={loadData} style={{ width: 220 }} allowClear />
+          <Select placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={setWarehouseId}
+            options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
+          <Space>
+            <span>Dưới mức tối thiểu:</span>
+            <Switch checked={lowStockOnly} onChange={setLowStockOnly} />
+          </Space>
+          {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm sản phẩm</Button>}
+        </Space>
+      </div>
+
+      <Table
+        dataSource={products}
+        rowKey="id"
+        loading={loading}
+        expandable={{
+          expandedRowRender: (r) => (
+            <Table
+              dataSource={r.batches}
+              rowKey="id"
+              pagination={false}
+              size="small"
+              columns={[
+                { title: 'Mã lô', dataIndex: 'batchCode', width: 160 },
+                { title: 'Mã vạch (Barcode)', dataIndex: 'barcode', width: 160 },
+                { title: 'Kho', dataIndex: 'warehouseName', width: 130 },
+                { title: 'Ngày nhập', dataIndex: 'importDate', width: 110, render: (v) => dayjs(v).format('DD/MM/YYYY') },
+                { title: 'Hạn SD', dataIndex: 'expiryDate', width: 110, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '-' },
+                { title: 'Giá nhập', dataIndex: 'importPrice', align: 'right', render: formatCurrency },
+                { title: 'Giá bán', dataIndex: 'salePrice', align: 'right', render: formatCurrency },
+                { title: 'Tồn lô', dataIndex: 'remainingQuantity', align: 'right', render: (v) => <Tag color={v > 0 ? 'blue' : 'default'}>{v}</Tag> },
+                { title: 'Giữ chỗ', dataIndex: 'reservedQuantity', align: 'right', render: (v) => v > 0 ? <Tag color="orange">{v}</Tag> : 0 },
+                { title: 'Khả dụng', dataIndex: 'availableQuantity', align: 'right', render: (v) => <Tag color={v > 0 ? 'green' : 'default'}>{v}</Tag> },
+              ]}
+            />
+          ),
+        }}
+        columns={[
+          { title: 'SKU', dataIndex: 'sku', width: 95 },
+          { title: 'Tên sản phẩm', dataIndex: 'name' },
+          { title: 'Quy cách', dataIndex: 'specification' },
+          { title: 'Loại', dataIndex: 'categoryName' },
+          { title: 'ĐVT', dataIndex: 'unitName', width: 80 },
+          {
+            title: 'Tổng tồn',
+            dataIndex: 'totalStock',
+            align: 'right',
+            render: (val, r) => (
+              <Tag color={r.isLowStock ? 'red' : 'green'}>
+                {val} {r.isLowStock ? '(Sắp hết)' : ''}
+              </Tag>
+            ),
+          },
+          {
+            title: 'Số lô đang có',
+            render: (_, r) => <Tag>{r.batches?.filter((b) => b.remainingQuantity > 0).length || 0} lô</Tag>,
+          },
+          ...(canEdit
+            ? [{
+                title: 'Thao tác',
+                width: 110,
+                render: (_, r) => (
+                  <Space>
+                    <Button size="small" icon={<EditOutlined />} onClick={() => openModal(r)} />
+                    <Popconfirm title="Xóa sản phẩm này?" onConfirm={() => handleDelete(r.id)}>
+                      <Button size="small" danger icon={<DeleteOutlined />} />
+                    </Popconfirm>
+                  </Space>
+                ),
+              }]
+            : []),
+        ]}
+      />
+
+      <Modal title={editing ? 'Sửa sản phẩm' : 'Thêm sản phẩm'} open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()} okText="Lưu" cancelText="Hủy">
+        <Form form={form} layout="vertical" onFinish={handleSave}>
+          <Form.Item name="sku" label="Mã sản phẩm (SKU)" rules={[{ required: true }]}>
+            <Input placeholder="VD: SP005" />
+          </Form.Item>
+          <Form.Item name="name" label="Tên sản phẩm (ghi cụ thể)" rules={[{ required: true }]}>
+            <Input placeholder="VD: Mì Hảo Hảo tôm chua cay" />
+          </Form.Item>
+          <Form.Item name="specification" label="Quy cách đóng gói" rules={[{ required: true }]}>
+            <Input placeholder="VD: Thùng 30 gói x 75g" />
+          </Form.Item>
+          <Space style={{ width: '100%' }} size="middle">
+            <Form.Item name="categoryId" label="Loại sản phẩm" rules={[{ required: true }]} style={{ flex: 1, minWidth: 200 }}>
+              <Select options={categories.map((c) => ({ value: c.id, label: c.name }))} />
+            </Form.Item>
+            <Form.Item name="unitId" label="Đơn vị tính" rules={[{ required: true }]} style={{ flex: 1, minWidth: 160 }}>
+              <Select options={units.map((u) => ({ value: u.id, label: u.name }))} />
+            </Form.Item>
+          </Space>
+          <Space style={{ width: '100%' }} size="middle">
+            <Form.Item name="minStockLevel" label="Mức tồn tối thiểu" rules={[{ required: true }]}>
+              <InputNumber min={0} style={{ width: 160 }} />
+            </Form.Item>
+            <Form.Item name="isActive" label="Đang kinh doanh" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </Space>
+        </Form>
+      </Modal>
+    </div>
+  );
+}
