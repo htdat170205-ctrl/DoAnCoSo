@@ -62,6 +62,7 @@ export default function AppLayout() {
               { key: '/stock-transfers', icon: <AuditOutlined />, label: 'Chuyển kho nội bộ' },
               { key: '/stock-returns', icon: <AuditOutlined />, label: 'Hoàn trả hàng' },
               { key: '/stock-adjustments', icon: <AuditOutlined />, label: 'Kiểm kê & Điều chỉnh' },
+              { key: '/replenishment', icon: <BarChartOutlined />, label: 'Dự báo & Gợi ý nhập (ROP)' },
               { key: '/stock-card', icon: <HistoryOutlined />, label: 'Thẻ kho (Biến động)' },
             ],
           },
@@ -70,10 +71,7 @@ export default function AppLayout() {
           { key: '/stock-card', icon: <HistoryOutlined />, label: 'Thẻ kho (Biến động)' },
         ]),
     ...(hasRole('Admin', 'Accountant')
-      ? [
-          { key: '/debts', icon: <DollarOutlined />, label: 'Quản lý công nợ' },
-          { key: '/credit-scoring', icon: <BarChartOutlined />, label: 'Chấm điểm & Hạn mức AI' },
-        ]
+      ? [{ key: '/debts', icon: <DollarOutlined />, label: 'Quản lý công nợ' }]
       : []),
     { key: '/reports', icon: <BarChartOutlined />, label: 'Báo cáo & Xuất file' },
     ...(hasRole('Admin')
