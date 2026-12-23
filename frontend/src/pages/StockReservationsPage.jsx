@@ -110,7 +110,7 @@ export default function StockReservationsPage() {
             title: 'Trạng thái',
             dataIndex: 'status',
             render: (s) => {
-              const map = { Pending: { c: 'orange', t: 'Đang giữ chỗ' }, Fulfilled: { c: 'green', t: 'Đã xuất kho' }, Cancelled: { c: 'default', t: 'Đã hủy' } };
+              const map = { Pending: { c: 'orange', t: 'Đang giữ chỗ' }, Fulfilled: { c: 'green', t: 'Đã xuất kho' }, Cancelled: { c: 'default', t: 'Đã hủy' }, AwaitingApproval: { c: 'blue', t: 'Chờ duyệt xuất' }, Expired: { c: 'default', t: 'Hết hạn' } };
               const info = map[s] || { c: 'default', t: s };
               return <Tag color={info.c}>{info.t}</Tag>;
             },
@@ -118,11 +118,11 @@ export default function StockReservationsPage() {
           {
             title: 'Thao tác',
             width: 190,
-            render: (_, r) => r.status === 'Pending' && (
+            render: (_, r) => ['Pending', 'AwaitingApproval'].includes(r.status) && (
               <Space>
-                <Popconfirm title="Xuất kho ngay cho đơn giữ chỗ này?" onConfirm={() => handleFulfill(r.id)}>
-                  <Button size="small" type="primary" icon={<CheckCircleOutlined />}>Xuất kho</Button>
-                </Popconfirm>
+                {r.status === 'Pending' && <Popconfirm title="Lập phiếu xuất chờ duyệt cho đơn này?" onConfirm={() => handleFulfill(r.id)}>
+                  <Button size="small" type="primary" icon={<CheckCircleOutlined />}>Lập phiếu xuất</Button>
+                </Popconfirm>}
                 <Popconfirm title="Hủy đơn và giải phóng tồn giữ chỗ?" onConfirm={() => handleCancel(r.id)}>
                   <Button size="small" danger icon={<StopOutlined />}>Hủy</Button>
                 </Popconfirm>

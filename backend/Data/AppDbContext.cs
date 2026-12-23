@@ -49,6 +49,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PurchaseOrderLine>().Property(l => l.ReceivedBaseQuantity).IsConcurrencyToken();
         modelBuilder.Entity<PurchaseOrderLine>().HasOne(l => l.PurchaseOrder).WithMany(o => o.Lines)
             .HasForeignKey(l => l.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<StockReservation>().Property(r => r.Status).IsConcurrencyToken();
         modelBuilder.Entity<StockIn>().Property(v => v.PaidAmount).IsConcurrencyToken();
         modelBuilder.Entity<StockOut>().Property(v => v.PaidAmount).IsConcurrencyToken();
         modelBuilder.Entity<StockIn>().Property(v => v.Status).IsConcurrencyToken();

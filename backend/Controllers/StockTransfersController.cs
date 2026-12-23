@@ -1,3 +1,4 @@
+using WarehouseDebt.Api.Services;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -91,6 +92,9 @@ public class StockTransfersController : ControllerBase
 
             var code = $"CK-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
             var transferDate = request.TransferDate ?? DateTime.UtcNow;
+
+            var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, transferDate);
+            if (periodErr != null) return BadRequest(new { message = periodErr });
 
             var transfer = new StockTransfer
             {

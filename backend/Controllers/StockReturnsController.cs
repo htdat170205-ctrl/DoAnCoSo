@@ -108,7 +108,9 @@ public class StockReturnsController : ControllerBase
                 var batch = origDetail.InventoryBatch;
                 batch.RemainingQuantity += item.Quantity;
 
-                var price = item.UnitPrice > 0 ? item.UnitPrice : origDetail.UnitPrice;
+                if (item.UnitPrice > 0 && item.UnitPrice != origDetail.UnitPrice)
+                    return BadRequest(new { message = "Giá trả phải bằng đơn giá phiếu xuất gốc." });
+                var price = origDetail.UnitPrice;
                 var lineTotal = item.Quantity * price;
                 totalAmount += lineTotal;
 
@@ -139,6 +141,9 @@ public class StockReturnsController : ControllerBase
             var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, DateTime.UtcNow);
             if (periodErr != null) return BadRequest(new { message = periodErr });
 
+            var outstanding = Math.Max(0, stockOut.TotalAmount - stockOut.PaidAmount - stockOut.ReturnedAmount);
+            if (totalAmount > outstanding)
+                return BadRequest(new { message = "Giá trị trả vượt dư nợ của phiếu. Cần xử lý hoàn tiền hoặc ghi có trước khi trả phần đã thanh toán." });
             stockReturn.TotalAmount = totalAmount;
             stockOut.ReturnedAmount += totalAmount;
             _db.StockReturns.Add(stockReturn);
@@ -210,7 +215,9 @@ public class StockReturnsController : ControllerBase
 
                 batch.RemainingQuantity -= item.Quantity;
 
-                var price = item.UnitPrice > 0 ? item.UnitPrice : origDetail.ImportPrice;
+                if (item.UnitPrice > 0 && item.UnitPrice != origDetail.ImportPrice)
+                    return BadRequest(new { message = "Giá trả phải bằng đơn giá phiếu nhập gốc." });
+                var price = origDetail.ImportPrice;
                 var lineTotal = item.Quantity * price;
                 totalAmount += lineTotal;
 
@@ -241,6 +248,9 @@ public class StockReturnsController : ControllerBase
             var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, DateTime.UtcNow);
             if (periodErr != null) return BadRequest(new { message = periodErr });
 
+            var outstanding = Math.Max(0, stockIn.TotalAmount - stockIn.PaidAmount - stockIn.ReturnedAmount);
+            if (totalAmount > outstanding)
+                return BadRequest(new { message = "Giá trị trả vượt dư nợ của phiếu. Cần xử lý hoàn tiền hoặc ghi có trước khi trả phần đã thanh toán." });
             stockReturn.TotalAmount = totalAmount;
             stockIn.ReturnedAmount += totalAmount;
             _db.StockReturns.Add(stockReturn);

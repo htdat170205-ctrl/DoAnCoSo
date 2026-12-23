@@ -76,6 +76,7 @@ public class StockOutsController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateStockOutRequest request)
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        if (request.ReservationId.HasValue) return BadRequest(new { message = "Hãy lập phiếu từ đơn giữ chỗ." });
         if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
             return StatusCode(403, new { message = "Thủ kho không được phép ghi nhận thanh toán khi lập phiếu." });
         var draft = await VoucherDraftService.CreateAsync(_db, "PX", userId, request);
@@ -112,6 +113,24 @@ public class StockOutsController : ControllerBase
                 return BadRequest(new { message = "Chế độ xuất hoặc dòng hàng không hợp lệ." });
             if (request.Details.Select(d => modeInput == "MANUAL" ? d.InventoryBatchId : d.ProductId).Distinct().Count() != request.Details.Count)
                 return BadRequest(new { message = "Mỗi lô hoặc sản phẩm chỉ được xuất hiện một lần theo chế độ xuất." });
+            StockReservation? reservation = null;
+            if (request.ReservationId.HasValue)
+            {
+                reservation = await _db.StockReservations.Include(r => r.Details).ThenInclude(d => d.InventoryBatch)
+                    .FirstOrDefaultAsync(r => r.Id == request.ReservationId.Value);
+                if (reservation == null || reservation.Status != ReservationStatus.AwaitingApproval ||
+                    reservation.ExpiresAt <= DateTime.UtcNow || reservation.WarehouseId != request.WarehouseId ||
+                    reservation.CustomerId != request.CustomerId || modeInput != "MANUAL")
+                    return BadRequest(new { message = "Đơn giữ chỗ không còn hợp lệ để duyệt." });
+                foreach (var group in reservation.Details.GroupBy(d => d.InventoryBatchId))
+                {
+                    var batch = group.First().InventoryBatch;
+                    var qty = group.Sum(d => d.Quantity);
+                    if (batch.ReservedQuantity < qty || batch.RemainingQuantity < qty)
+                        return BadRequest(new { message = "Tồn giữ chỗ không đủ." });
+                    batch.ReservedQuantity -= qty;
+                }
+            }
             var allocatedLines = new List<(InventoryBatch batch, decimal qty, decimal unitPrice)>();
             var mode = (request.ExportMode ?? "MANUAL").ToUpperInvariant();
             if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
@@ -239,6 +258,8 @@ public class StockOutsController : ControllerBase
             }
 
             _db.StockOuts.Add(stockOut);
+            if (reservation != null)
+                reservation.Status = ReservationStatus.Fulfilled;
             await _db.SaveChangesAsync();
 
             DebtLedgerService.AppendCustomerEntry(
@@ -283,6 +304,7 @@ public class StockOutsController : ControllerBase
             await _db.SaveChangesAsync();
             draft.Status = "Confirmed";
             draft.VoucherId = stockOut.Id;
+            if (reservation != null) reservation.FulfilledStockOutId = stockOut.Id;
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
 

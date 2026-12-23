@@ -25,6 +25,8 @@ public class ReportsController : ControllerBase
 
         var totalRevenue = await _db.StockOuts.Where(s => s.Status == Models.VoucherStatus.Confirmed).SumAsync(s => (decimal?)s.TotalAmount) ?? 0m;
         var totalImport = await _db.StockIns.Where(s => s.Status == Models.VoucherStatus.Confirmed).SumAsync(s => (decimal?)s.TotalAmount) ?? 0m;
+        var salesReturns = await _db.StockReturns.Where(r => r.ReturnType == Models.ReturnTypes.SalesReturn).ToListAsync();
+        totalRevenue -= salesReturns.Sum(r => r.TotalAmount);
         var totalReceivable = await _db.Customers.SumAsync(c => (decimal?)c.CurrentDebt) ?? 0m;
         var totalPayable = await _db.Suppliers.SumAsync(s => (decimal?)s.CurrentDebt) ?? 0m;
 
@@ -73,6 +75,7 @@ public class ReportsController : ControllerBase
         {
             var m = sixMonthsAgo.AddMonths(i);
             var rev = recentOuts.Where(x => x.ExportDate.Year == m.Year && x.ExportDate.Month == m.Month).Sum(x => x.TotalAmount);
+            rev -= salesReturns.Where(r => r.ReturnDate.Year == m.Year && r.ReturnDate.Month == m.Month).Sum(r => r.TotalAmount);
             var imp = recentIns.Where(x => x.ImportDate.Year == m.Year && x.ImportDate.Month == m.Month).Sum(x => x.TotalAmount);
             return new
             {
@@ -295,7 +298,7 @@ public class ReportsController : ControllerBase
         var entriesQuery = _db.StockCardEntries.AsQueryable();
         if (warehouseId.HasValue) entriesQuery = entriesQuery.Where(e => e.WarehouseId == warehouseId.Value);
 
-        var allEntries = await entriesQuery.ToListAsync();
+        var allEntries = await entriesQuery.Include(e => e.InventoryBatch).ToListAsync();
 
         var from = fromDate ?? DateTime.MinValue;
         var to = toDate?.Date.AddDays(1).AddTicks(-1) ?? DateTime.MaxValue;
@@ -306,15 +309,13 @@ public class ReportsController : ControllerBase
             var opening = prodEntries.Where(e => e.CreatedAt < from).Sum(e => e.QuantityChange);
             var inPeriod = prodEntries.Where(e => e.CreatedAt >= from && e.CreatedAt <= to).ToList();
 
-            var totalIn = inPeriod.Where(e => e.TransactionType == "IN").Sum(e => e.QuantityChange);
-            var totalOut = Math.Abs(inPeriod.Where(e => e.TransactionType == "OUT").Sum(e => e.QuantityChange));
-            var totalAdjust = inPeriod.Where(e => e.TransactionType == "ADJUST").Sum(e => e.QuantityChange);
+            var totalIn = inPeriod.Where(e => e.TransactionType != Models.StockCardTransactionTypes.Adjust && e.QuantityChange > 0).Sum(e => e.QuantityChange);
+            var totalOut = -inPeriod.Where(e => e.TransactionType != Models.StockCardTransactionTypes.Adjust && e.QuantityChange < 0).Sum(e => e.QuantityChange);
+            var totalAdjust = inPeriod.Where(e => e.TransactionType == Models.StockCardTransactionTypes.Adjust).Sum(e => e.QuantityChange);
             var closing = opening + totalIn - totalOut + totalAdjust;
 
-            var batches = warehouseId.HasValue
-                ? p.Batches.Where(b => b.WarehouseId == warehouseId.Value)
-                : p.Batches;
-            var currentStockValue = batches.Sum(b => b.RemainingQuantity * b.ImportPrice);
+            var currentStockValue = prodEntries.Where(e => e.CreatedAt <= to)
+                .Sum(e => e.QuantityChange * e.InventoryBatch.ImportPrice);
 
             return new InventoryReportRow(
                 p.Id,

@@ -38,6 +38,8 @@ dotnet test
 ## Luồng nghiệp vụ
 - Phiếu nhập và xuất được lưu ở trạng thái chờ duyệt. Quản trị viên duyệt để cập nhật tồn kho và công nợ.
 - Đơn mua hàng lưu hệ số quy đổi tại thời điểm lập đơn. Khi nhập theo đơn, số lượng được tính theo đơn vị cơ sở.
+- Trả hàng dùng đơn giá gốc. Nếu giá trị trả vượt dư nợ của phiếu, cần xử lý hoàn tiền hoặc ghi có bên ngoài hệ thống trước. Hệ thống chưa có chức năng hoàn tiền.
+- Đơn giữ chỗ hết hạn được giải phóng định kỳ khoảng 30 giây. Xuất từ đơn giữ chỗ cần duyệt phiếu xuất.
 - Phiếu xuất đã có hàng trả hoặc thanh toán không thể hủy. Phiếu nhập đã trả hàng hoặc thanh toán cũng không thể hủy.
 - Nếu hai giao dịch cùng cập nhật một lô, giao dịch có dữ liệu cũ sẽ được yêu cầu tải lại.
 

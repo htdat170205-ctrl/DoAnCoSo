@@ -75,6 +75,8 @@ public class StockReturnDetail
 public static class ReservationStatus
 {
     public const string Pending = "Pending";
+    public const string AwaitingApproval = "AwaitingApproval";
+    public const string Expired = "Expired";
     public const string Fulfilled = "Fulfilled";
     public const string Cancelled = "Cancelled";
 }

@@ -1,3 +1,5 @@
+using WarehouseDebt.Api.Services;
+using WarehouseDebt.Api.DTOs;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -34,6 +36,16 @@ public class VoucherDraftsController : ControllerBase
         var draft = await _db.VoucherDrafts.FindAsync(id);
         if (draft == null) return NotFound();
         if (draft.Status != "Pending") return BadRequest(new { message = "Phiếu không còn chờ duyệt." });
+        if (draft.Kind == "PX")
+        {
+            var request = VoucherDraftService.Read<CreateStockOutRequest>(draft);
+            if (request.ReservationId.HasValue)
+            {
+                var reservation = await _db.StockReservations.FindAsync(request.ReservationId.Value);
+                if (reservation?.Status == ReservationStatus.AwaitingApproval)
+                    reservation.Status = ReservationStatus.Pending;
+            }
+        }
         draft.Status = "Cancelled";
         try { await _db.SaveChangesAsync(); }
         catch (DbUpdateConcurrencyException) { return Conflict(new { message = "Phiếu đã được xử lý." }); }

@@ -1,3 +1,4 @@
+using WarehouseDebt.Api.Services;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -80,6 +81,9 @@ public class StockAdjustmentsController : ControllerBase
 
             var code = $"KK-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
             var adjustDate = request.AdjustmentDate ?? DateTime.UtcNow;
+
+            var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, adjustDate);
+            if (periodErr != null) return BadRequest(new { message = periodErr });
 
             var adjustment = new StockAdjustment
             {

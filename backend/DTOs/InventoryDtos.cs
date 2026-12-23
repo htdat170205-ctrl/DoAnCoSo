@@ -37,7 +37,8 @@ public record CreateStockOutRequest(
     DateTime? DueDate,
     string? Note,
     string ExportMode = "MANUAL", // MANUAL | FIFO | FEFO
-    [MinLength(1, ErrorMessage = "Phải có ít nhất 1 dòng hàng xuất")] List<StockOutItemRequest> Details = null!
+    [MinLength(1, ErrorMessage = "Phải có ít nhất 1 dòng hàng xuất")] List<StockOutItemRequest> Details = null!,
+    int? ReservationId = null
 );
 
 public record StockTransferItemRequest(

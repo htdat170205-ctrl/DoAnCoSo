@@ -78,6 +78,10 @@ public class StockReservationsController : ControllerBase
             var customer = await _db.Customers.FindAsync(request.CustomerId);
             if (customer == null) return BadRequest(new { message = "Khách hàng không tồn tại." });
 
+            if (request.ExpiresAt <= DateTime.UtcNow)
+                return BadRequest(new { message = "Hạn giữ chỗ phải ở tương lai." });
+            if (request.Details.Select(d => d.InventoryBatchId).Distinct().Count() != request.Details.Count)
+                return BadRequest(new { message = "Mỗi lô chỉ được chọn một lần." });
             var batchIds = request.Details.Select(d => d.InventoryBatchId).Distinct().ToList();
             var batches = await _db.InventoryBatches
                 .Include(b => b.Product)
@@ -165,73 +169,18 @@ public class StockReservationsController : ControllerBase
             if (reservation.Status != ReservationStatus.Pending)
                 return BadRequest(new { message = "Đơn đặt hàng không ở trạng thái Chờ xuất." });
 
-            var totalAmount = reservation.Details.Sum(d => d.Quantity * d.UnitPrice);
-            if (reservation.Customer.DebtLimit > 0 && reservation.Customer.CurrentDebt + totalAmount > reservation.Customer.DebtLimit)
-                return BadRequest(new { message = "Khách hàng vượt hạn mức công nợ cho phép." });
+            if (reservation.ExpiresAt <= DateTime.UtcNow)
+                return BadRequest(new { message = "Đơn giữ chỗ đã hết hạn." });
 
-            var outCode = $"PX-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
-            var stockOut = new StockOut
-            {
-                Code = outCode,
-                WarehouseId = reservation.WarehouseId,
-                CustomerId = reservation.CustomerId,
-                UserId = userId,
-                ExportDate = DateTime.UtcNow,
-                TotalAmount = totalAmount,
-                PaidAmount = 0,
-                DueDate = DateTime.UtcNow.AddDays(15),
-                Status = VoucherStatus.Confirmed,
-                Note = $"Xuất từ đơn giữ chỗ {reservation.Code}"
-            };
-
-            foreach (var d in reservation.Details)
-            {
-                var batch = d.InventoryBatch;
-                batch.ReservedQuantity = Math.Max(0, batch.ReservedQuantity - d.Quantity);
-                batch.RemainingQuantity -= d.Quantity;
-
-                stockOut.Details.Add(new StockOutDetail
-                {
-                    ProductId = d.ProductId,
-                    InventoryBatchId = batch.Id,
-                    Quantity = d.Quantity,
-                    UnitPrice = d.UnitPrice,
-                    TotalPrice = d.Quantity * d.UnitPrice
-                });
-
-                _db.StockCardEntries.Add(new StockCardEntry
-                {
-                    WarehouseId = reservation.WarehouseId,
-                    ProductId = d.ProductId,
-                    InventoryBatchId = batch.Id,
-                    BatchCode = batch.BatchCode,
-                    TransactionType = StockCardTransactionTypes.Out,
-                    ReferenceCode = outCode,
-                    QuantityChange = -d.Quantity,
-                    BalanceAfter = batch.RemainingQuantity,
-                    Note = $"Xuất đơn giữ chỗ {reservation.Code}",
-                    CreatedByUserId = userId
-                });
-            }
-
-            var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, DateTime.UtcNow);
-            if (periodErr != null) return BadRequest(new { message = periodErr });
-
-            _db.StockOuts.Add(stockOut);
-            await _db.SaveChangesAsync();
-
-            DebtLedgerService.AppendCustomerEntry(
-                _db, reservation.Customer, DebtLedgerEntryTypes.InvoiceOut, outCode,
-                debitAmount: totalAmount, creditAmount: 0, entryDate: stockOut.ExportDate, userId: userId,
-                note: $"Xuất từ đơn giữ chỗ {reservation.Code}", stockOutId: stockOut.Id);
-
-            reservation.Status = ReservationStatus.Fulfilled;
-            reservation.FulfilledStockOutId = stockOut.Id;
-
+            var request = new CreateStockOutRequest(reservation.WarehouseId, reservation.CustomerId,
+                null, 0, DateTime.UtcNow.AddDays(15), $"Xuất từ đơn giữ chỗ {reservation.Code}", "MANUAL",
+                reservation.Details.Select(d => new StockOutItemRequest(d.InventoryBatchId, null, d.Quantity, d.UnitPrice)).ToList(), reservation.Id);
+            var draft = await VoucherDraftService.CreateAsync(_db, "PX", userId, request);
+            reservation.Status = ReservationStatus.AwaitingApproval;
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
 
-            return Ok(new { message = $"Đã xuất kho thành công phiếu {outCode}", stockOutId = stockOut.Id });
+            return Ok(new { message = $"Đã lập phiếu {draft.Code} chờ duyệt.", draftId = draft.Id });
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -257,8 +206,8 @@ public class StockReservationsController : ControllerBase
                 .FirstOrDefaultAsync(r => r.Id == id);
 
             if (reservation == null) return NotFound();
-            if (reservation.Status != ReservationStatus.Pending)
-                return BadRequest(new { message = "Chỉ có thể hủy đơn đang ở trạng thái Chờ xuất." });
+            if (reservation.Status is not (ReservationStatus.Pending or ReservationStatus.AwaitingApproval))
+                return BadRequest(new { message = "Chỉ có thể hủy đơn đang giữ chỗ." });
 
             foreach (var d in reservation.Details)
             {
@@ -266,6 +215,7 @@ public class StockReservationsController : ControllerBase
             }
 
             reservation.Status = ReservationStatus.Cancelled;
+            await VoucherDraftService.CancelReservationDraftsAsync(_db, reservation.Id);
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
 

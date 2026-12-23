@@ -21,6 +21,14 @@ public static class VoucherDraftService
         return draft;
     }
 
+    public static async Task CancelReservationDraftsAsync(AppDbContext db, int reservationId, CancellationToken ct = default)
+    {
+        var drafts = await db.VoucherDrafts.Where(d => d.Kind == "PX" && d.Status == "Pending").ToListAsync(ct);
+        foreach (var draft in drafts)
+            if (Read<WarehouseDebt.Api.DTOs.CreateStockOutRequest>(draft).ReservationId == reservationId)
+                draft.Status = "Cancelled";
+    }
+
     public static T Read<T>(VoucherDraft draft) =>
         JsonSerializer.Deserialize<T>(draft.Payload, new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidOperationException("Phiếu không hợp lệ.");
 }
