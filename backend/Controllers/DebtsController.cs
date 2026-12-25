@@ -272,16 +272,40 @@ public class DebtsController : ControllerBase
     }
 
     [HttpGet("payments")]
-    public async Task<IActionResult> GetPayments()
+    public async Task<IActionResult> GetPayments(
+        [FromQuery] string? targetType = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
-        var list = await _db.Payments
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.Payments
             .Include(p => p.Customer)
             .Include(p => p.Supplier)
             .Include(p => p.User)
             .Include(p => p.Allocations).ThenInclude(a => a.StockOut)
             .Include(p => p.Allocations).ThenInclude(a => a.StockIn)
+            .AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(targetType))
+            query = query.Where(p => p.TargetType == targetType);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(p =>
+                p.Code.ToLower().Contains(term) ||
+                (p.Note != null && p.Note.ToLower().Contains(term)) ||
+                (p.Customer != null && p.Customer.Name.ToLower().Contains(term)) ||
+                (p.Supplier != null && p.Supplier.Name.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var list = await query
             .OrderByDescending(p => p.PaymentDate)
             .ThenByDescending(p => p.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(p => new
             {
                 p.Id,
@@ -301,7 +325,7 @@ public class DebtsController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(list);
+        return Ok(new PagedResult<object>(list.Cast<object>().ToList(), totalCount, pNum, pSize));
     }
 
     [HttpPost("payments")]

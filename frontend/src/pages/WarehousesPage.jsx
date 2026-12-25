@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Table, Button, Space, Modal, Form, Input, Switch, Tag, message, Popconfirm, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
-import client from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
@@ -10,16 +10,24 @@ export default function WarehousesPage() {
   const { hasRole } = useAuth();
   const canEdit = hasRole('Admin', 'Warehouse');
   const [warehouses, setWarehouses] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form] = Form.useForm();
 
   const loadData = async () => {
-    const { data } = await client.get('/warehouses');
-    setWarehouses(data);
+    const { data } = await client.get('/warehouses', {
+      params: { search: appliedSearch || undefined, page, pageSize },
+    });
+    setWarehouses(data.items);
+    setTotalCount(data.totalCount);
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { loadData(); }, [page, pageSize, appliedSearch]);
 
   const openModal = (record = null) => {
     setEditing(record);
@@ -54,13 +62,24 @@ export default function WarehousesPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Danh sách Kho hàng</Title>
-        {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm kho</Button>}
+        <Space>
+          <Input.Search
+            placeholder="Tìm mã hoặc tên kho..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm kho</Button>}
+        </Space>
       </div>
       <Table
         dataSource={warehouses}
         rowKey="id"
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         columns={[
           { title: 'Mã kho', dataIndex: 'code', width: 120 },
           { title: 'Tên kho', dataIndex: 'name' },

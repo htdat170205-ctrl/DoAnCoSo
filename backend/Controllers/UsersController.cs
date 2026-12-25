@@ -21,13 +21,36 @@ public class UsersController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<UserDto>>> GetAll()
+    public async Task<ActionResult<PagedResult<UserDto>>> GetAll(
+        [FromQuery] string? search = null,
+        [FromQuery] string? role = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
-        var users = await _db.Users
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.Users.AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(u =>
+                u.Username.ToLower().Contains(term) ||
+                u.FullName.ToLower().Contains(term) ||
+                (u.Email != null && u.Email.ToLower().Contains(term)));
+        }
+        if (!string.IsNullOrWhiteSpace(role))
+        {
+            query = query.Where(u => u.Role == role);
+        }
+
+        var totalCount = await query.CountAsync();
+        var users = await query
             .OrderBy(u => u.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(u => new UserDto(u.Id, u.Username, u.FullName, u.Email, u.Role, u.IsActive, u.CreatedAt, u.MustChangePassword))
             .ToListAsync();
-        return Ok(users);
+        return Ok(new PagedResult<UserDto>(users, totalCount, pNum, pSize));
     }
 
     [HttpPost]
@@ -152,12 +175,33 @@ public class UsersController : ControllerBase
     }
 
     [HttpGet("audit-logs")]
-    public async Task<IActionResult> GetAuditLogs()
+    public async Task<IActionResult> GetAuditLogs(
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
-        var logs = await _db.AuditLogs
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.AuditLogs
             .Include(l => l.User)
+            .AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(l =>
+                l.Action.ToLower().Contains(term) ||
+                l.EntityType.ToLower().Contains(term) ||
+                (l.EntityId != null && l.EntityId.ToLower().Contains(term)) ||
+                (l.Details != null && l.Details.ToLower().Contains(term)) ||
+                (l.User != null && (l.User.Username.ToLower().Contains(term) || l.User.FullName.ToLower().Contains(term))));
+        }
+
+        var totalCount = await query.CountAsync();
+        var logs = await query
             .OrderByDescending(l => l.CreatedAt)
-            .Take(200)
+            .ThenByDescending(l => l.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(l => new
             {
                 l.Id,
@@ -171,6 +215,6 @@ public class UsersController : ControllerBase
                 FullName = l.User != null ? l.User.FullName : "Hệ thống"
             })
             .ToListAsync();
-        return Ok(logs);
+        return Ok(new PagedResult<object>(logs.Cast<object>().ToList(), totalCount, pNum, pSize));
     }
 }

@@ -23,8 +23,13 @@ public class StockReservationsController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] string? status)
+    public async Task<IActionResult> GetAll(
+        [FromQuery] string? status = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
         var query = _db.StockReservations
             .Include(r => r.Warehouse)
             .Include(r => r.Customer)
@@ -36,7 +41,21 @@ public class StockReservationsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(status))
             query = query.Where(r => r.Status == status);
 
-        var list = await query.OrderByDescending(r => r.ReservationDate).ThenByDescending(r => r.Id)
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(r =>
+                r.Code.ToLower().Contains(term) ||
+                r.Customer.Name.ToLower().Contains(term) ||
+                (r.Note != null && r.Note.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var list = await query
+            .OrderByDescending(r => r.ReservationDate)
+            .ThenByDescending(r => r.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(r => new
             {
                 r.Id,
@@ -66,7 +85,7 @@ public class StockReservationsController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(list);
+        return Ok(new PagedResult<object>(list.Cast<object>().ToList(), totalCount, pNum, pSize));
     }
 
     [HttpPost]

@@ -52,6 +52,20 @@ client.interceptors.response.use(
   }
 );
 
+export const DEFAULT_PAGE_SIZE = 20;
+
+export const buildTablePagination = (page, pageSize, total, onChange) => ({
+  current: page,
+  pageSize,
+  total,
+  showSizeChanger: true,
+  pageSizeOptions: ['10', '20', '50', '100'],
+  showTotal: (t, range) => `${range[0]}-${range[1]} / ${t} bản ghi`,
+  onChange: (nextPage, nextPageSize) => {
+    onChange(nextPageSize !== pageSize ? 1 : nextPage, nextPageSize);
+  },
+});
+
 export const formatCurrency = (val) =>
   new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(Number(val || 0));
 

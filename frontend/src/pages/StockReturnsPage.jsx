@@ -2,30 +2,47 @@ import { useEffect, useState } from 'react';
 import { Tabs, Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, message, Typography } from 'antd';
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import client, { formatCurrency } from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 
 const { Title } = Typography;
 
 export default function StockReturnsPage() {
+  const [activeTab, setActiveTab] = useState('SalesReturn');
   const [returns, setReturns] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [stockOuts, setStockOuts] = useState([]);
   const [stockIns, setStockIns] = useState([]);
   const [modal, setModal] = useState({ open: false, type: 'SalesReturn' });
   const [selectedDoc, setSelectedDoc] = useState(null);
   const [form] = Form.useForm();
 
-  const loadData = async () => {
-    const [rRes, soRes, siRes] = await Promise.all([
-      client.get('/stockreturns'),
-      client.get('/stockouts'),
-      client.get('/stockins'),
+  const loadOptions = async () => {
+    const [soRes, siRes] = await Promise.all([
+      client.get('/stockouts/options'),
+      client.get('/stockins/options'),
     ]);
-    setReturns(rRes.data);
-    setStockOuts(soRes.data.filter((s) => s.status !== 'Cancelled'));
-    setStockIns(siRes.data.filter((s) => s.status !== 'Cancelled'));
+    setStockOuts(soRes.data);
+    setStockIns(siRes.data);
   };
 
-  useEffect(() => { loadData(); }, []);
+  const loadList = async () => {
+    const { data } = await client.get('/stockreturns', {
+      params: { returnType: activeTab, search: appliedSearch || undefined, page, pageSize },
+    });
+    setReturns(data.items);
+    setTotalCount(data.totalCount);
+  };
+
+  const loadData = async () => {
+    await Promise.all([loadList(), loadOptions()]);
+  };
+
+  useEffect(() => { loadOptions(); }, []);
+  useEffect(() => { loadList(); }, [activeTab, page, pageSize, appliedSearch]);
 
   const openModal = (type) => {
     setModal({ open: true, type });
@@ -49,10 +66,11 @@ export default function StockReturnsPage() {
     }
   };
 
-  const renderTable = (data) => (
+  const renderTable = () => (
     <Table
-      dataSource={data}
+      dataSource={returns}
       rowKey="id"
+      pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
       expandable={{
         expandedRowRender: (r) => (
           <Table
@@ -87,18 +105,28 @@ export default function StockReturnsPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Quản lý Hoàn trả hàng (Sales / Purchase Return)</Title>
-        <Space>
+        <Space wrap>
+          <Input.Search
+            placeholder="Tìm mã phiếu, đối tác..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal('SalesReturn')}>Khách trả hàng</Button>
           <Button icon={<PlusOutlined />} onClick={() => openModal('PurchaseReturn')}>Trả hàng NCC</Button>
         </Space>
       </div>
 
       <Tabs
+        activeKey={activeTab}
+        onChange={(k) => { setActiveTab(k); setPage(1); }}
         items={[
-          { key: 'sales', label: 'Khách hàng trả lại', children: renderTable(returns.filter((r) => r.returnType === 'SalesReturn')) },
-          { key: 'purchase', label: 'Trả hàng Nhà cung cấp', children: renderTable(returns.filter((r) => r.returnType === 'PurchaseReturn')) },
+          { key: 'SalesReturn', label: 'Khách hàng trả lại', children: renderTable() },
+          { key: 'PurchaseReturn', label: 'Trả hàng Nhà cung cấp', children: renderTable() },
         ]}
       />
 

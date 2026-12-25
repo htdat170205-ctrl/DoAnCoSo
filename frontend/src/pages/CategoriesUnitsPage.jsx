@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Tabs, Table, Button, Space, Modal, Form, Input, message, Popconfirm, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
-import client from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
@@ -10,17 +10,40 @@ export default function CategoriesUnitsPage() {
   const { hasRole } = useAuth();
   const canEdit = hasRole('Admin', 'Warehouse');
   const [categories, setCategories] = useState([]);
+  const [catTotal, setCatTotal] = useState(0);
+  const [catPage, setCatPage] = useState(1);
+  const [catPageSize, setCatPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [catSearch, setCatSearch] = useState('');
+  const [catAppliedSearch, setCatAppliedSearch] = useState('');
+
   const [units, setUnits] = useState([]);
+  const [unitTotal, setUnitTotal] = useState(0);
+  const [unitPage, setUnitPage] = useState(1);
+  const [unitPageSize, setUnitPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [unitSearch, setUnitSearch] = useState('');
+  const [unitAppliedSearch, setUnitAppliedSearch] = useState('');
+
   const [modal, setModal] = useState({ open: false, type: 'category', editing: null });
   const [form] = Form.useForm();
 
-  const loadData = async () => {
-    const [cRes, uRes] = await Promise.all([client.get('/categories'), client.get('/units')]);
-    setCategories(cRes.data);
-    setUnits(uRes.data);
+  const loadCategories = async () => {
+    const { data } = await client.get('/categories', {
+      params: { search: catAppliedSearch || undefined, page: catPage, pageSize: catPageSize },
+    });
+    setCategories(data.items);
+    setCatTotal(data.totalCount);
   };
 
-  useEffect(() => { loadData(); }, []);
+  const loadUnits = async () => {
+    const { data } = await client.get('/units', {
+      params: { search: unitAppliedSearch || undefined, page: unitPage, pageSize: unitPageSize },
+    });
+    setUnits(data.items);
+    setUnitTotal(data.totalCount);
+  };
+
+  useEffect(() => { loadCategories(); }, [catPage, catPageSize, catAppliedSearch]);
+  useEffect(() => { loadUnits(); }, [unitPage, unitPageSize, unitAppliedSearch]);
 
   const openModal = (type, editing = null) => {
     setModal({ open: true, type, editing });
@@ -37,7 +60,8 @@ export default function CategoriesUnitsPage() {
       }
       message.success('Lưu thành công');
       setModal({ ...modal, open: false });
-      loadData();
+      if (modal.type === 'category') loadCategories();
+      else loadUnits();
     } catch (err) {
       message.error(err.response?.data?.message || 'Lỗi lưu dữ liệu');
     }
@@ -47,7 +71,8 @@ export default function CategoriesUnitsPage() {
     try {
       await client.delete(`/${type === 'category' ? 'categories' : 'units'}/${id}`);
       message.success('Đã xóa');
-      loadData();
+      if (type === 'category') loadCategories();
+      else loadUnits();
     } catch (err) {
       message.error(err.response?.data?.message || 'Không thể xóa');
     }
@@ -63,10 +88,21 @@ export default function CategoriesUnitsPage() {
             label: 'Loại sản phẩm',
             children: (
               <>
-                {canEdit && <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => openModal('category')}>Thêm loại SP</Button>}
+                <Space style={{ marginBottom: 12 }} wrap>
+                  <Input.Search
+                    placeholder="Tìm loại sản phẩm..."
+                    value={catSearch}
+                    onChange={(e) => { setCatSearch(e.target.value); if (!e.target.value) { setCatPage(1); setCatAppliedSearch(''); } }}
+                    onSearch={(v) => { setCatPage(1); setCatAppliedSearch(v.trim()); }}
+                    style={{ width: 240 }}
+                    allowClear
+                  />
+                  {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal('category')}>Thêm loại SP</Button>}
+                </Space>
                 <Table
                   dataSource={categories}
                   rowKey="id"
+                  pagination={buildTablePagination(catPage, catPageSize, catTotal, (p, ps) => { setCatPage(p); setCatPageSize(ps); })}
                   columns={[
                     { title: 'Tên loại', dataIndex: 'name' },
                     { title: 'Mô tả', dataIndex: 'description' },
@@ -92,10 +128,21 @@ export default function CategoriesUnitsPage() {
             label: 'Đơn vị tính',
             children: (
               <>
-                {canEdit && <Button type="primary" icon={<PlusOutlined />} style={{ marginBottom: 12 }} onClick={() => openModal('unit')}>Thêm ĐVT</Button>}
+                <Space style={{ marginBottom: 12 }} wrap>
+                  <Input.Search
+                    placeholder="Tìm đơn vị tính..."
+                    value={unitSearch}
+                    onChange={(e) => { setUnitSearch(e.target.value); if (!e.target.value) { setUnitPage(1); setUnitAppliedSearch(''); } }}
+                    onSearch={(v) => { setUnitPage(1); setUnitAppliedSearch(v.trim()); }}
+                    style={{ width: 240 }}
+                    allowClear
+                  />
+                  {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal('unit')}>Thêm ĐVT</Button>}
+                </Space>
                 <Table
                   dataSource={units}
                   rowKey="id"
+                  pagination={buildTablePagination(unitPage, unitPageSize, unitTotal, (p, ps) => { setUnitPage(p); setUnitPageSize(ps); })}
                   columns={[
                     { title: 'Tên đơn vị', dataIndex: 'name' },
                     { title: 'Ký hiệu', dataIndex: 'symbol' },

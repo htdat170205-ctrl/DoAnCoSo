@@ -23,17 +23,41 @@ public class StockTransfersController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetAll()
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int? warehouseId = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
-        var list = await _db.StockTransfers
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.StockTransfers
             .Include(t => t.SourceWarehouse)
             .Include(t => t.DestinationWarehouse)
             .Include(t => t.User)
             .Include(t => t.Details).ThenInclude(d => d.Product)
             .Include(t => t.Details).ThenInclude(d => d.SourceBatch)
             .Include(t => t.Details).ThenInclude(d => d.DestinationBatch)
+            .AsQueryable();
+
+        if (warehouseId.HasValue)
+            query = query.Where(t => t.SourceWarehouseId == warehouseId.Value || t.DestinationWarehouseId == warehouseId.Value);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(t =>
+                t.Code.ToLower().Contains(term) ||
+                t.SourceWarehouse.Name.ToLower().Contains(term) ||
+                t.DestinationWarehouse.Name.ToLower().Contains(term) ||
+                (t.Note != null && t.Note.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var list = await query
             .OrderByDescending(t => t.TransferDate)
             .ThenByDescending(t => t.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(t => new
             {
                 t.Id,
@@ -58,7 +82,7 @@ public class StockTransfersController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(list);
+        return Ok(new PagedResult<object>(list.Cast<object>().ToList(), totalCount, pNum, pSize));
     }
 
     [HttpPost]

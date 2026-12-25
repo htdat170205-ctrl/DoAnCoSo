@@ -16,9 +16,33 @@ public class WarehousesController : ControllerBase
 
     public WarehousesController(AppDbContext db) => _db = db;
 
+    [HttpGet("options")]
+    public async Task<IActionResult> GetOptions() =>
+        Ok(await _db.Warehouses.OrderBy(w => w.Id).Select(w => new { w.Id, w.Code, w.Name, w.IsActive }).ToListAsync());
+
     [HttpGet]
-    public async Task<IActionResult> GetAll() =>
-        Ok(await _db.Warehouses.OrderBy(w => w.Id).ToListAsync());
+    public async Task<IActionResult> GetAll([FromQuery] string? search, [FromQuery] int? page = null, [FromQuery] int? pageSize = null)
+    {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.Warehouses.AsQueryable();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(w =>
+                w.Code.ToLower().Contains(term) ||
+                w.Name.ToLower().Contains(term) ||
+                (w.Address != null && w.Address.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var items = await query
+            .OrderBy(w => w.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
+            .ToListAsync();
+
+        return Ok(new PagedResult<Warehouse>(items, totalCount, pNum, pSize));
+    }
 
     [HttpPost]
     [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]

@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Table, Button, Modal, Form, Input, Select, Switch, Tag, Space, message, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, KeyOutlined } from '@ant-design/icons';
-import client from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 
 const { Title } = Typography;
 
 export default function UsersPage() {
   const [users, setUsers] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [resetTarget, setResetTarget] = useState(null);
@@ -14,11 +19,14 @@ export default function UsersPage() {
   const [resetForm] = Form.useForm();
 
   const loadData = async () => {
-    const { data } = await client.get('/users');
-    setUsers(data);
+    const { data } = await client.get('/users', {
+      params: { search: appliedSearch || undefined, page, pageSize },
+    });
+    setUsers(data.items);
+    setTotalCount(data.totalCount);
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { loadData(); }, [page, pageSize, appliedSearch]);
 
   const openModal = (record = null) => {
     setEditing(record);
@@ -63,13 +71,24 @@ export default function UsersPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Quản lý Người dùng & Phân quyền</Title>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm tài khoản</Button>
+        <Space>
+          <Input.Search
+            placeholder="Tìm username, họ tên..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm tài khoản</Button>
+        </Space>
       </div>
       <Table
         dataSource={users}
         rowKey="id"
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         columns={[
           { title: 'Tên đăng nhập', dataIndex: 'username' },
           { title: 'Họ tên', dataIndex: 'fullName' },

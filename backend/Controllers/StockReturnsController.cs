@@ -23,8 +23,13 @@ public class StockReturnsController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] string? returnType)
+    public async Task<IActionResult> GetAll(
+        [FromQuery] string? returnType = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
         var query = _db.StockReturns
             .Include(r => r.Warehouse)
             .Include(r => r.Customer)
@@ -37,7 +42,22 @@ public class StockReturnsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(returnType))
             query = query.Where(r => r.ReturnType == returnType);
 
-        var list = await query.OrderByDescending(r => r.ReturnDate).ThenByDescending(r => r.Id)
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(r =>
+                r.Code.ToLower().Contains(term) ||
+                (r.Reason != null && r.Reason.ToLower().Contains(term)) ||
+                (r.Customer != null && r.Customer.Name.ToLower().Contains(term)) ||
+                (r.Supplier != null && r.Supplier.Name.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var list = await query
+            .OrderByDescending(r => r.ReturnDate)
+            .ThenByDescending(r => r.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(r => new
             {
                 r.Id,
@@ -62,7 +82,7 @@ public class StockReturnsController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(list);
+        return Ok(new PagedResult<object>(list.Cast<object>().ToList(), totalCount, pNum, pSize));
     }
 
     [HttpPost("sales-return")]

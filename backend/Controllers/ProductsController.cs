@@ -15,15 +15,37 @@ public class ProductsController : ControllerBase
     private readonly AppDbContext _db;
     public ProductsController(AppDbContext db) => _db = db;
 
-    [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] int? warehouseId, [FromQuery] string? search, [FromQuery] bool lowStockOnly = false)
+    [HttpGet("options")]
+    public async Task<IActionResult> GetOptions()
     {
-        var query = _db.Products
-            .Include(p => p.Category)
+        var items = await _db.Products
             .Include(p => p.Unit)
-            .Include(p => p.Batches)
-            .ThenInclude(b => b.Warehouse)
-            .AsQueryable();
+            .OrderBy(p => p.Id)
+            .Select(p => new
+            {
+                p.Id,
+                p.Sku,
+                p.Name,
+                p.UnitId,
+                UnitName = p.Unit.Name,
+                p.Specification,
+                p.IsActive
+            })
+            .ToListAsync();
+        return Ok(items);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int? warehouseId,
+        [FromQuery] string? search,
+        [FromQuery] bool lowStockOnly = false,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
+    {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+
+        var query = _db.Products.AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -31,9 +53,58 @@ public class ProductsController : ControllerBase
             query = query.Where(p => p.Sku.ToLower().Contains(term) || p.Name.ToLower().Contains(term));
         }
 
-        var products = await query.OrderBy(p => p.Id).ToListAsync();
+        int totalCount;
+        List<Product> products;
 
-        var result = products.Select(p =>
+        if (lowStockOnly)
+        {
+            var candidates = await query
+                .OrderBy(p => p.Id)
+                .Select(p => new
+                {
+                    p.Id,
+                    p.MinStockLevel,
+                    Batches = p.Batches
+                        .Where(b => !warehouseId.HasValue || b.WarehouseId == warehouseId.Value)
+                        .Select(b => b.RemainingQuantity)
+                        .ToList()
+                })
+                .ToListAsync();
+
+            var matchingIds = candidates
+                .Where(c => c.Batches.Sum() <= c.MinStockLevel)
+                .Select(c => c.Id)
+                .ToList();
+
+            totalCount = matchingIds.Count;
+            var pageIds = matchingIds.Skip((pNum - 1) * pSize).Take(pSize).ToList();
+
+            products = pageIds.Count == 0
+                ? new List<Product>()
+                : await _db.Products
+                    .Include(p => p.Category)
+                    .Include(p => p.Unit)
+                    .Include(p => p.Batches)
+                    .ThenInclude(b => b.Warehouse)
+                    .Where(p => pageIds.Contains(p.Id))
+                    .OrderBy(p => p.Id)
+                    .ToListAsync();
+        }
+        else
+        {
+            totalCount = await query.CountAsync();
+            products = await query
+                .Include(p => p.Category)
+                .Include(p => p.Unit)
+                .Include(p => p.Batches)
+                .ThenInclude(b => b.Warehouse)
+                .OrderBy(p => p.Id)
+                .Skip((pNum - 1) * pSize)
+                .Take(pSize)
+                .ToListAsync();
+        }
+
+        var items = products.Select(p =>
         {
             var batches = warehouseId.HasValue
                 ? p.Batches.Where(b => b.WarehouseId == warehouseId.Value).ToList()
@@ -55,7 +126,7 @@ public class ProductsController : ControllerBase
                 p.IsActive,
                 TotalStock = totalQty,
                 IsLowStock = isLowStock,
-                Batches = batches.OrderBy(b => b.ImportDate).Select(b => new
+                Batches = batches.OrderBy(b => b.ImportDate).ThenBy(b => b.Id).Select(b => new
                 {
                     b.Id,
                     b.BatchCode,
@@ -72,12 +143,9 @@ public class ProductsController : ControllerBase
                     b.ExpiryDate
                 })
             };
-        });
+        }).ToList();
 
-        if (lowStockOnly)
-            result = result.Where(r => r.IsLowStock);
-
-        return Ok(result);
+        return Ok(new PagedResult<object>(items, totalCount, pNum, pSize));
     }
 
     [HttpGet("batches")]

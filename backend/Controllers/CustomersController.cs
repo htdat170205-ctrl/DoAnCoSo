@@ -16,9 +16,34 @@ public class CustomersController : ControllerBase
     private readonly AppDbContext _db;
     public CustomersController(AppDbContext db) => _db = db;
 
+    [HttpGet("options")]
+    public async Task<IActionResult> GetOptions() =>
+        Ok(await _db.Customers.OrderBy(c => c.Id).Select(c => new { c.Id, c.Code, c.Name }).ToListAsync());
+
     [HttpGet]
-    public async Task<IActionResult> GetAll() =>
-        Ok(await _db.Customers.OrderBy(c => c.Id).ToListAsync());
+    public async Task<IActionResult> GetAll([FromQuery] string? search, [FromQuery] int? page = null, [FromQuery] int? pageSize = null)
+    {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.Customers.AsQueryable();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(c =>
+                c.Code.ToLower().Contains(term) ||
+                c.Name.ToLower().Contains(term) ||
+                (c.Phone != null && c.Phone.ToLower().Contains(term)) ||
+                (c.Email != null && c.Email.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var items = await query
+            .OrderBy(c => c.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
+            .ToListAsync();
+
+        return Ok(new PagedResult<Customer>(items, totalCount, pNum, pSize));
+    }
 
     [HttpPost]
     [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Accountant}")]
