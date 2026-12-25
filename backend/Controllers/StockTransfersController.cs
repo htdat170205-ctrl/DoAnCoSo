@@ -16,10 +16,12 @@ public class StockTransfersController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ILogger<StockTransfersController> _logger;
-    public StockTransfersController(AppDbContext db, ILogger<StockTransfersController> logger)
+    private readonly TimeProvider _timeProvider;
+    public StockTransfersController(AppDbContext db, ILogger<StockTransfersController> logger, TimeProvider? timeProvider = null)
     {
         _db = db;
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     [HttpGet]
@@ -119,8 +121,8 @@ public class StockTransfersController : ControllerBase
                     return BadRequest(new { message = $"Lô '{b.BatchCode}' không đủ tồn khả dụng để chuyển (Khả dụng: {b.AvailableQuantity}, Chuyển: {qty})." });
             }
 
-            var code = $"CK-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
-            var transferDate = request.TransferDate ?? DateTime.UtcNow;
+            var transferDate = _timeProvider.GetUtcNow().UtcDateTime;
+            var code = $"CK-{transferDate:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
 
             var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, transferDate);
             if (periodErr != null) return BadRequest(new { message = periodErr });

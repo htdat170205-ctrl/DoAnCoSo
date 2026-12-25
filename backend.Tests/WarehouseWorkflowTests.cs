@@ -539,13 +539,14 @@ public class WarehouseWorkflowTests : IDisposable
     public async Task InventoryReport_IncludesTransfers_AndValuesStockAtPeriodEnd()
     {
         var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
-        var transfers = new StockTransfersController(_db, NullLogger<StockTransfersController>.Instance);
+        var transfers = new StockTransfersController(_db, NullLogger<StockTransfersController>.Instance,
+            new FixedTimeProvider(DateTimeOffset.UtcNow.AddDays(-5)));
         var reports = new ReportsController(_db);
         AttachUser(input); AttachUser(transfers); AttachUser(reports);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-REPORT", 10, 100, 120, null) }));
         Assert.IsType<OkObjectResult>(await transfers.Create(new CreateStockTransferRequest(1, 2,
-            DateTime.UtcNow.AddDays(-5), null, new List<StockTransferItemRequest> { new(1, 3) })));
+            null, null, new List<StockTransferItemRequest> { new(1, 3) })));
         var result = Assert.IsType<OkObjectResult>(await reports.GetInventoryReport(1, null, DateTime.UtcNow.AddDays(-4)));
         var row = System.Text.Json.JsonSerializer.SerializeToElement(result.Value).EnumerateArray().Single();
         Assert.Equal(7, row.GetProperty("ClosingStock").GetDecimal());

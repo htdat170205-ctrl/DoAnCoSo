@@ -16,10 +16,12 @@ public class StockAdjustmentsController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ILogger<StockAdjustmentsController> _logger;
-    public StockAdjustmentsController(AppDbContext db, ILogger<StockAdjustmentsController> logger)
+    private readonly TimeProvider _timeProvider;
+    public StockAdjustmentsController(AppDbContext db, ILogger<StockAdjustmentsController> logger, TimeProvider? timeProvider = null)
     {
         _db = db;
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     [HttpGet]
@@ -95,7 +97,7 @@ public class StockAdjustmentsController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateStockAdjustmentRequest request)
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var adjustDate = request.AdjustmentDate ?? DateTime.UtcNow;
+        var adjustDate = _timeProvider.GetUtcNow().UtcDateTime;
 
         var periodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, adjustDate);
         if (periodErr != null) return BadRequest(new { message = periodErr });
@@ -120,7 +122,7 @@ public class StockAdjustmentsController : ControllerBase
             if (batches.Count != batchIds.Count)
                 return BadRequest(new { message = "Có lô hàng không thuộc kho đã chọn." });
 
-            var code = $"KK-{DateTime.UtcNow:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
+            var code = $"KK-{adjustDate:yyyyMMddHHmmss}-{Random.Shared.Next(100, 999)}";
             var reason = request.Reason.Trim();
 
             var adjustment = new StockAdjustment
@@ -199,7 +201,7 @@ public class StockAdjustmentsController : ControllerBase
             if (adjustment.Status != StockAdjustmentStatus.Pending)
                 return BadRequest(new { message = "Phiếu kiểm kê không ở trạng thái chờ duyệt." });
 
-            var now = DateTime.UtcNow;
+            var now = _timeProvider.GetUtcNow().UtcDateTime;
             var origPeriodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, adjustment.AdjustmentDate);
             if (origPeriodErr != null) return BadRequest(new { message = origPeriodErr });
             var nowPeriodErr = await DebtLedgerService.CheckPeriodLockedAsync(_db, now);

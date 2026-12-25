@@ -49,7 +49,7 @@ public record StockTransferItemRequest(
 public record CreateStockTransferRequest(
     int SourceWarehouseId,
     int DestinationWarehouseId,
-    DateTime? TransferDate,
+    [property: System.Text.Json.Serialization.JsonIgnore] DateTime? TransferDate,
     string? Note,
     [MinLength(1, ErrorMessage = "Phải có ít nhất 1 lô hàng chuyển")] List<StockTransferItemRequest> Details
 );
@@ -61,7 +61,7 @@ public record AdjustmentItemRequest(
 
 public record CreateStockAdjustmentRequest(
     int WarehouseId,
-    DateTime? AdjustmentDate,
+    [property: System.Text.Json.Serialization.JsonIgnore] DateTime? AdjustmentDate,
     string? Reason,
     [MinLength(1, ErrorMessage = "Phải có ít nhất 1 lô hàng kiểm kê")] List<AdjustmentItemRequest> Details
 );
