@@ -13,6 +13,15 @@ public class ProductUnitConversion
     [Column(TypeName = "decimal(18,4)")] public decimal Factor { get; set; }
 }
 
+public static class PurchaseOrderStatus
+{
+    public const string Open = "Open";
+    public const string Partial = "Partial";
+    public const string Received = "Received";
+    public const string Closed = "Closed";
+    public const string Cancelled = "Cancelled";
+}
+
 public class PurchaseOrder
 {
     public int Id { get; set; }
@@ -25,8 +34,12 @@ public class PurchaseOrder
     public User User { get; set; } = null!;
     public int Revision { get; set; }
     public DateTime OrderDate { get; set; } = DateTime.UtcNow;
-    [Required, MaxLength(20)] public string Status { get; set; } = "Open";
+    [Required, MaxLength(20)] public string Status { get; set; } = PurchaseOrderStatus.Open;
     [MaxLength(500)] public string? Note { get; set; }
+    [MaxLength(500)] public string? StatusReason { get; set; }
+    public int? StatusChangedByUserId { get; set; }
+    public User? StatusChangedByUser { get; set; }
+    public DateTime? StatusChangedAt { get; set; }
     public ICollection<PurchaseOrderLine> Lines { get; set; } = new List<PurchaseOrderLine>();
 }
 

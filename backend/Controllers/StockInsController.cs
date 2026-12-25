@@ -147,6 +147,12 @@ public class StockInsController : ControllerBase
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
             return StatusCode(403, new { message = "Thủ kho không được phép ghi nhận thanh toán khi lập phiếu." });
+        if (request.PurchaseOrderId.HasValue)
+        {
+            var order = await _db.PurchaseOrders.FindAsync(request.PurchaseOrderId.Value);
+            if (order == null || (order.Status != PurchaseOrderStatus.Open && order.Status != PurchaseOrderStatus.Partial))
+                return BadRequest(new { message = "Đơn mua hàng không tồn tại hoặc đã hủy/đóng/nhận đủ, không thể nhập thêm." });
+        }
         var draft = await VoucherDraftService.CreateAsync(_db, "PN", userId, request);
         return Ok(new { draft.Id, draft.Code, draft.Status });
     }
@@ -214,8 +220,9 @@ public class StockInsController : ControllerBase
             {
                 order = await _db.PurchaseOrders.Include(o => o.Lines)
                     .FirstOrDefaultAsync(o => o.Id == request.PurchaseOrderId.Value);
-                if (order == null || order.SupplierId != request.SupplierId || order.WarehouseId != request.WarehouseId || order.Status == "Received")
-                    return BadRequest(new { message = "Đơn mua hàng không phù hợp hoặc đã nhận đủ." });
+                if (order == null || order.SupplierId != request.SupplierId || order.WarehouseId != request.WarehouseId ||
+                    (order.Status != PurchaseOrderStatus.Open && order.Status != PurchaseOrderStatus.Partial))
+                    return BadRequest(new { message = "Đơn mua hàng không phù hợp hoặc đã hủy/đóng/nhận đủ." });
                 var quantities = request.Details.GroupBy(d => d.ProductId).ToDictionary(g => g.Key, g => g.Sum(d => d.Quantity));
                 foreach (var (productId, quantity) in quantities)
                 {
@@ -407,7 +414,12 @@ public class StockInsController : ControllerBase
                 foreach (var group in stockIn.Details.GroupBy(d => d.ProductId))
                     order.Lines.First(l => l.ProductId == group.Key).ReceivedBaseQuantity -= group.Sum(d => d.Quantity);
                 order.Revision++;
-                order.Status = order.Lines.All(l => l.ReceivedBaseQuantity == 0) ? "Open" : "Partial";
+                if (order.Status != PurchaseOrderStatus.Closed && order.Status != PurchaseOrderStatus.Cancelled)
+                {
+                    order.Status = order.Lines.All(l => l.ReceivedBaseQuantity == 0)
+                        ? PurchaseOrderStatus.Open
+                        : PurchaseOrderStatus.Partial;
+                }
             }
             stockIn.Status = VoucherStatus.Cancelled;
             var unpaid = Math.Max(0, stockIn.TotalAmount - stockIn.PaidAmount - stockIn.ReturnedAmount);
