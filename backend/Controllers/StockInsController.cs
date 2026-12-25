@@ -346,8 +346,10 @@ public class StockInsController : ControllerBase
             });
 
             await _db.SaveChangesAsync();
-            draft.Status = "Confirmed";
+            draft.Status = VoucherDraftStatus.Confirmed;
             draft.VoucherId = stockIn.Id;
+            draft.ProcessedByUserId = userId;
+            draft.ProcessedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
 

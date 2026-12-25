@@ -1567,6 +1567,16 @@ namespace WarehouseDebt.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ProcessedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Status")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -1583,6 +1593,8 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("ProcessedByUserId");
 
                     b.HasIndex("UserId");
 
@@ -2314,11 +2326,18 @@ namespace WarehouseDebt.Api.Migrations
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.VoucherDraft", b =>
                 {
+                    b.HasOne("WarehouseDebt.Api.Models.User", "ProcessedByUser")
+                        .WithMany()
+                        .HasForeignKey("ProcessedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("WarehouseDebt.Api.Models.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("ProcessedByUser");
 
                     b.Navigation("User");
                 });

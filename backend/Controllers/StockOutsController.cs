@@ -372,8 +372,10 @@ public class StockOutsController : ControllerBase
             });
 
             await _db.SaveChangesAsync();
-            draft.Status = "Confirmed";
+            draft.Status = VoucherDraftStatus.Confirmed;
             draft.VoucherId = stockOut.Id;
+            draft.ProcessedByUserId = userId;
+            draft.ProcessedAt = DateTime.UtcNow;
             if (reservation != null) reservation.FulfilledStockOutId = stockOut.Id;
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
