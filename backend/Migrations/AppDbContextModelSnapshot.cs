@@ -334,6 +334,22 @@ namespace WarehouseDebt.Api.Migrations
                     b.Property<decimal>("Amount")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CancellationReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CancelledByUserId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -357,6 +373,24 @@ namespace WarehouseDebt.Api.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<DateTime?>("RejectedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("RejectedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Approved");
+
                     b.Property<int?>("StockInId")
                         .HasColumnType("int");
 
@@ -376,10 +410,16 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ApprovedByUserId");
+
+                    b.HasIndex("CancelledByUserId");
+
                     b.HasIndex("Code")
                         .IsUnique();
 
                     b.HasIndex("CustomerId");
+
+                    b.HasIndex("RejectedByUserId");
 
                     b.HasIndex("StockInId");
 
@@ -530,6 +570,16 @@ namespace WarehouseDebt.Api.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<DateTime?>("StatusChangedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("StatusChangedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StatusReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<int>("SupplierId")
                         .HasColumnType("int");
 
@@ -543,6 +593,8 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("StatusChangedByUserId");
 
                     b.HasIndex("SupplierId");
 
@@ -680,6 +732,12 @@ namespace WarehouseDebt.Api.Migrations
                     b.Property<DateTime>("AdjustmentDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -692,6 +750,24 @@ namespace WarehouseDebt.Api.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<DateTime?>("RejectedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("RejectedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Approved");
+
                     b.Property<int>("UserId")
                         .HasColumnType("int");
 
@@ -700,8 +776,12 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ApprovedByUserId");
+
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("RejectedByUserId");
 
                     b.HasIndex("UserId");
 
@@ -1251,6 +1331,16 @@ namespace WarehouseDebt.Api.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("CancellationReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CancelledByUserId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -1266,8 +1356,22 @@ namespace WarehouseDebt.Api.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<DateTime?>("ReceivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReceivedByUserId")
+                        .HasColumnType("int");
+
                     b.Property<int>("SourceWarehouseId")
                         .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Received");
 
                     b.Property<DateTime>("TransferDate")
                         .HasColumnType("datetime2");
@@ -1277,10 +1381,14 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CancelledByUserId");
+
                     b.HasIndex("Code")
                         .IsUnique();
 
                     b.HasIndex("DestinationWarehouseId");
+
+                    b.HasIndex("ReceivedByUserId");
 
                     b.HasIndex("SourceWarehouseId");
 
@@ -1297,7 +1405,7 @@ namespace WarehouseDebt.Api.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                    b.Property<int>("DestinationBatchId")
+                    b.Property<int?>("DestinationBatchId")
                         .HasColumnType("int");
 
                     b.Property<int>("ProductId")
@@ -1487,6 +1595,16 @@ namespace WarehouseDebt.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ProcessedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Status")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -1503,6 +1621,8 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("ProcessedByUserId");
 
                     b.HasIndex("UserId");
 
@@ -1611,9 +1731,24 @@ namespace WarehouseDebt.Api.Migrations
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.Payment", b =>
                 {
+                    b.HasOne("WarehouseDebt.Api.Models.User", "ApprovedByUser")
+                        .WithMany()
+                        .HasForeignKey("ApprovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("WarehouseDebt.Api.Models.User", "CancelledByUser")
+                        .WithMany()
+                        .HasForeignKey("CancelledByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("WarehouseDebt.Api.Models.Customer", "Customer")
                         .WithMany()
                         .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("WarehouseDebt.Api.Models.User", "RejectedByUser")
+                        .WithMany()
+                        .HasForeignKey("RejectedByUserId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("WarehouseDebt.Api.Models.StockIn", "StockIn")
@@ -1637,7 +1772,13 @@ namespace WarehouseDebt.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("ApprovedByUser");
+
+                    b.Navigation("CancelledByUser");
+
                     b.Navigation("Customer");
+
+                    b.Navigation("RejectedByUser");
 
                     b.Navigation("StockIn");
 
@@ -1713,6 +1854,11 @@ namespace WarehouseDebt.Api.Migrations
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.PurchaseOrder", b =>
                 {
+                    b.HasOne("WarehouseDebt.Api.Models.User", "StatusChangedByUser")
+                        .WithMany()
+                        .HasForeignKey("StatusChangedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("WarehouseDebt.Api.Models.Supplier", "Supplier")
                         .WithMany()
                         .HasForeignKey("SupplierId")
@@ -1730,6 +1876,8 @@ namespace WarehouseDebt.Api.Migrations
                         .HasForeignKey("WarehouseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("StatusChangedByUser");
 
                     b.Navigation("Supplier");
 
@@ -1814,6 +1962,16 @@ namespace WarehouseDebt.Api.Migrations
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.StockAdjustment", b =>
                 {
+                    b.HasOne("WarehouseDebt.Api.Models.User", "ApprovedByUser")
+                        .WithMany()
+                        .HasForeignKey("ApprovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("WarehouseDebt.Api.Models.User", "RejectedByUser")
+                        .WithMany()
+                        .HasForeignKey("RejectedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("WarehouseDebt.Api.Models.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
@@ -1825,6 +1983,10 @@ namespace WarehouseDebt.Api.Migrations
                         .HasForeignKey("WarehouseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("ApprovedByUser");
+
+                    b.Navigation("RejectedByUser");
 
                     b.Navigation("User");
 
@@ -2130,11 +2292,21 @@ namespace WarehouseDebt.Api.Migrations
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.StockTransfer", b =>
                 {
+                    b.HasOne("WarehouseDebt.Api.Models.User", "CancelledByUser")
+                        .WithMany()
+                        .HasForeignKey("CancelledByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("WarehouseDebt.Api.Models.Warehouse", "DestinationWarehouse")
                         .WithMany()
                         .HasForeignKey("DestinationWarehouseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("WarehouseDebt.Api.Models.User", "ReceivedByUser")
+                        .WithMany()
+                        .HasForeignKey("ReceivedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("WarehouseDebt.Api.Models.Warehouse", "SourceWarehouse")
                         .WithMany()
@@ -2148,7 +2320,11 @@ namespace WarehouseDebt.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("CancelledByUser");
+
                     b.Navigation("DestinationWarehouse");
+
+                    b.Navigation("ReceivedByUser");
 
                     b.Navigation("SourceWarehouse");
 
@@ -2160,8 +2336,7 @@ namespace WarehouseDebt.Api.Migrations
                     b.HasOne("WarehouseDebt.Api.Models.InventoryBatch", "DestinationBatch")
                         .WithMany()
                         .HasForeignKey("DestinationBatchId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("WarehouseDebt.Api.Models.Product", "Product")
                         .WithMany()
@@ -2192,11 +2367,18 @@ namespace WarehouseDebt.Api.Migrations
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.VoucherDraft", b =>
                 {
+                    b.HasOne("WarehouseDebt.Api.Models.User", "ProcessedByUser")
+                        .WithMany()
+                        .HasForeignKey("ProcessedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("WarehouseDebt.Api.Models.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("ProcessedByUser");
 
                     b.Navigation("User");
                 });

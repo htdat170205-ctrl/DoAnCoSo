@@ -45,7 +45,7 @@ public class PurchaseOrdersController : ControllerBase
 
     [HttpGet("options")]
     public async Task<IActionResult> GetOptions() => Ok(await _db.PurchaseOrders
-        .Where(o => o.Status != "Received")
+        .Where(o => o.Status == PurchaseOrderStatus.Open || o.Status == PurchaseOrderStatus.Partial)
         .OrderByDescending(o => o.OrderDate)
         .ThenByDescending(o => o.Id)
         .Select(o => new
@@ -80,7 +80,9 @@ public class PurchaseOrdersController : ControllerBase
         [FromQuery] int? pageSize = null)
     {
         var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
-        var query = _db.PurchaseOrders.AsQueryable();
+        var query = _db.PurchaseOrders
+            .Include(o => o.StatusChangedByUser)
+            .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(status))
             query = query.Where(o => o.Status == status);
@@ -91,7 +93,8 @@ public class PurchaseOrdersController : ControllerBase
                 o.Code.ToLower().Contains(term) ||
                 o.Supplier.Name.ToLower().Contains(term) ||
                 o.Warehouse.Name.ToLower().Contains(term) ||
-                (o.Note != null && o.Note.ToLower().Contains(term)));
+                (o.Note != null && o.Note.ToLower().Contains(term)) ||
+                (o.StatusReason != null && o.StatusReason.ToLower().Contains(term)));
         }
 
         var totalCount = await query.CountAsync();
@@ -111,6 +114,9 @@ public class PurchaseOrdersController : ControllerBase
                 o.OrderDate,
                 o.Status,
                 o.Note,
+                o.StatusReason,
+                StatusChangedBy = o.StatusChangedByUser != null ? o.StatusChangedByUser.FullName : null,
+                o.StatusChangedAt,
                 Lines = o.Lines.Select(l => new
                 {
                     l.ProductId,
@@ -153,5 +159,109 @@ public class PurchaseOrdersController : ControllerBase
         _db.PurchaseOrders.Add(order);
         await _db.SaveChangesAsync();
         return Ok(new { order.Id, order.Code });
+    }
+
+    [HttpPost("{id:int}/cancel")]
+    [Authorize(Roles = UserRoles.Admin)]
+    public async Task<IActionResult> Cancel(int id, [FromBody] ActionReasonRequest request)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.Reason))
+            return BadRequest(new { message = "Vui lòng nhập lý do hủy đơn mua hàng." });
+
+        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var reason = request.Reason.Trim();
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            var order = await _db.PurchaseOrders.Include(o => o.Lines).FirstOrDefaultAsync(o => o.Id == id);
+            if (order == null) return NotFound(new { message = "Đơn mua hàng không tồn tại." });
+
+            if (order.Status != PurchaseOrderStatus.Open || order.Lines.Any(l => l.ReceivedBaseQuantity > 0))
+                return BadRequest(new { message = "Chỉ được hủy đơn mua hàng chưa nhận hàng." });
+
+            var pendingDrafts = await _db.VoucherDrafts
+                .Where(d => d.Kind == "PN" && d.Status == "Pending")
+                .ToListAsync();
+            if (pendingDrafts.Any(d => Services.VoucherDraftService.Read<CreateStockInRequest>(d).PurchaseOrderId == id))
+                return BadRequest(new { message = "Không thể hủy đơn mua hàng đang có phiếu nhập chờ duyệt." });
+
+            order.Status = PurchaseOrderStatus.Cancelled;
+            order.StatusReason = reason;
+            order.StatusChangedByUserId = userId;
+            order.StatusChangedAt = DateTime.UtcNow;
+            order.Revision++;
+
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "CANCEL_PURCHASE_ORDER",
+                EntityType = "PurchaseOrder",
+                EntityId = order.Code,
+                Details = $"Hủy đơn mua hàng {order.Code}. Lý do: {reason}",
+                IpAddress = HttpContext?.Connection?.RemoteIpAddress?.ToString()
+            });
+
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Ok(new { message = $"Đã hủy đơn mua hàng {order.Code}.", order.Id, order.Code, order.Status, order.StatusReason });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Đơn mua hàng đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
+    }
+
+    [HttpPost("{id:int}/close")]
+    [Authorize(Roles = UserRoles.Admin)]
+    public async Task<IActionResult> Close(int id, [FromBody] ActionReasonRequest request)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.Reason))
+            return BadRequest(new { message = "Vui lòng nhập lý do đóng đơn mua hàng." });
+
+        var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var reason = request.Reason.Trim();
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            var order = await _db.PurchaseOrders.Include(o => o.Lines).FirstOrDefaultAsync(o => o.Id == id);
+            if (order == null) return NotFound(new { message = "Đơn mua hàng không tồn tại." });
+
+            if (order.Status != PurchaseOrderStatus.Partial || !order.Lines.Any(l => l.ReceivedBaseQuantity > 0))
+                return BadRequest(new { message = "Chỉ được đóng đơn mua hàng đã nhận một phần." });
+
+            var pendingDrafts = await _db.VoucherDrafts
+                .Where(d => d.Kind == "PN" && d.Status == "Pending")
+                .ToListAsync();
+            if (pendingDrafts.Any(d => Services.VoucherDraftService.Read<CreateStockInRequest>(d).PurchaseOrderId == id))
+                return BadRequest(new { message = "Không thể đóng đơn mua hàng đang có phiếu nhập chờ duyệt." });
+
+            order.Status = PurchaseOrderStatus.Closed;
+            order.StatusReason = reason;
+            order.StatusChangedByUserId = userId;
+            order.StatusChangedAt = DateTime.UtcNow;
+            order.Revision++;
+
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "CLOSE_PURCHASE_ORDER",
+                EntityType = "PurchaseOrder",
+                EntityId = order.Code,
+                Details = $"Đóng đơn mua hàng {order.Code}. Lý do: {reason}",
+                IpAddress = HttpContext?.Connection?.RemoteIpAddress?.ToString()
+            });
+
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Ok(new { message = $"Đã đóng đơn mua hàng {order.Code}.", order.Id, order.Code, order.Status, order.StatusReason });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Đơn mua hàng đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
     }
 }

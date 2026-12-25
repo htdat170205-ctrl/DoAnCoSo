@@ -237,7 +237,12 @@ public class WarehouseWorkflowTests : IDisposable
             Details: new List<StockTransferItemRequest> { new(InventoryBatchId: 1, Quantity: 15) }
         ));
 
-        Assert.IsType<OkObjectResult>(res);
+        var transferId = DraftId(res);
+        // While InTransit: source deducted, destination batch not created yet
+        Assert.Equal(25, (await _db.InventoryBatches.SingleAsync()).RemainingQuantity);
+
+        // Confirm receipt at destination warehouse -> destination batch created
+        Assert.IsType<OkObjectResult>(await trfCtrl.Receive(transferId));
         var batches = await _db.InventoryBatches.OrderBy(b => b.Id).ToListAsync();
         Assert.Equal(2, batches.Count);
         Assert.Equal(25, batches[0].RemainingQuantity); // Kho 1 còn 25
@@ -316,13 +321,19 @@ public class WarehouseWorkflowTests : IDisposable
         await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, DateTime.UtcNow.AddDays(5), null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 20, UnitPrice: 120000) }));
 
-        var debtCtrl = new DebtsController(_db, NullLogger<DebtsController>.Instance);
-        AttachUser(debtCtrl);
+        var accountant = new User { Username = "ketoan_test", PasswordHash = "hash", FullName = "Kế toán", Role = UserRoles.Accountant };
+        _db.Users.Add(accountant);
+        await _db.SaveChangesAsync();
 
-        // Thanh toán từng phần 1,500,000 -> tự động cấn trừ hết HĐ1 (1,200,000) + 300,000 vào HĐ2
+        var debtCtrl = new DebtsController(_db, NullLogger<DebtsController>.Instance);
+        AttachUser(debtCtrl, accountant.Id);
+
+        // Thanh toán từng phần 1,500,000 -> lập chờ duyệt, Admin khác người lập duyệt để tự động cấn trừ hết HĐ1 (1,200,000) + 300,000 vào HĐ2
         var payRes = await debtCtrl.CreatePayment(new CreatePaymentRequest(
             PaymentTargetTypes.Customer, 1, null, null, null, 1500000, null, "BankTransfer", "Thanh toán FIFO"));
-        Assert.IsType<OkObjectResult>(payRes);
+        var payId = DraftId(payRes);
+        AttachUser(debtCtrl, 1);
+        Assert.IsType<OkObjectResult>(await debtCtrl.ApprovePayment(payId));
 
         var out1 = await _db.StockOuts.FindAsync(1);
         var out2 = await _db.StockOuts.FindAsync(2);
@@ -533,13 +544,14 @@ public class WarehouseWorkflowTests : IDisposable
     public async Task InventoryReport_IncludesTransfers_AndValuesStockAtPeriodEnd()
     {
         var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
-        var transfers = new StockTransfersController(_db, NullLogger<StockTransfersController>.Instance);
+        var transfers = new StockTransfersController(_db, NullLogger<StockTransfersController>.Instance,
+            new FixedTimeProvider(DateTimeOffset.UtcNow.AddDays(-5)));
         var reports = new ReportsController(_db);
         AttachUser(input); AttachUser(transfers); AttachUser(reports);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-REPORT", 10, 100, 120, null) }));
         Assert.IsType<OkObjectResult>(await transfers.Create(new CreateStockTransferRequest(1, 2,
-            DateTime.UtcNow.AddDays(-5), null, new List<StockTransferItemRequest> { new(1, 3) })));
+            null, null, new List<StockTransferItemRequest> { new(1, 3) })));
         var result = Assert.IsType<OkObjectResult>(await reports.GetInventoryReport(1, null, DateTime.UtcNow.AddDays(-4)));
         var row = System.Text.Json.JsonSerializer.SerializeToElement(result.Value).EnumerateArray().Single();
         Assert.Equal(7, row.GetProperty("ClosingStock").GetDecimal());

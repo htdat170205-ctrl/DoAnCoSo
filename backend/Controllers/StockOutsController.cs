@@ -346,7 +346,10 @@ public class StockOutsController : ControllerBase
                     PaymentDate = exportDate,
                     PaymentMethod = "Cash",
                     Note = $"Thanh toán khi xuất kho {code}",
-                    UserId = userId
+                    UserId = userId,
+                    Status = PaymentStatus.Approved,
+                    ApprovedByUserId = userId,
+                    ApprovedAt = exportDate
                 };
                 payment.Allocations.Add(new PaymentAllocation { StockOutId = stockOut.Id, Amount = request.PaidAmount });
                 _db.Payments.Add(payment);
@@ -369,8 +372,10 @@ public class StockOutsController : ControllerBase
             });
 
             await _db.SaveChangesAsync();
-            draft.Status = "Confirmed";
+            draft.Status = VoucherDraftStatus.Confirmed;
             draft.VoucherId = stockOut.Id;
+            draft.ProcessedByUserId = userId;
+            draft.ProcessedAt = DateTime.UtcNow;
             if (reservation != null) reservation.FulfilledStockOutId = stockOut.Id;
             await _db.SaveChangesAsync();
             await tx.CommitAsync();

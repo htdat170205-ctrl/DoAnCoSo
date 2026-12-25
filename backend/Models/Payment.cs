@@ -9,6 +9,14 @@ public static class PaymentTargetTypes
     public const string Supplier = "Supplier";
 }
 
+public static class PaymentStatus
+{
+    public const string Pending = "Pending";
+    public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
+    public const string Cancelled = "Cancelled";
+}
+
 public class Payment
 {
     public int Id { get; set; }
@@ -18,6 +26,9 @@ public class Payment
 
     [Required, MaxLength(20)]
     public string TargetType { get; set; } = PaymentTargetTypes.Customer;
+
+    [Required, MaxLength(20)]
+    public string Status { get; set; } = PaymentStatus.Approved;
 
     public int? CustomerId { get; set; }
     public Customer? Customer { get; set; }
@@ -45,6 +56,24 @@ public class Payment
     public int UserId { get; set; }
     public User User { get; set; } = null!;
 
+    public int? ApprovedByUserId { get; set; }
+    public User? ApprovedByUser { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+
+    public int? RejectedByUserId { get; set; }
+    public User? RejectedByUser { get; set; }
+    public DateTime? RejectedAt { get; set; }
+
+    [MaxLength(500)]
+    public string? RejectionReason { get; set; }
+
+    public int? CancelledByUserId { get; set; }
+    public User? CancelledByUser { get; set; }
+    public DateTime? CancelledAt { get; set; }
+
+    [MaxLength(500)]
+    public string? CancellationReason { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public ICollection<PaymentAllocation> Allocations { get; set; } = new List<PaymentAllocation>();
 }
@@ -69,6 +98,8 @@ public static class DebtLedgerEntryTypes
     public const string InvoiceIn = "INVOICE_IN";
     public const string PaymentReceipt = "PAYMENT_RECEIPT";
     public const string PaymentDisbursement = "PAYMENT_DISBURSEMENT";
+    public const string PaymentReceiptReversal = "PAYMENT_RECEIPT_REVERSAL";
+    public const string PaymentDisbursementReversal = "PAYMENT_DISBURSEMENT_REVERSAL";
     public const string CancelInvoice = "CANCEL_INVOICE";
     public const string SalesReturn = "SALES_RETURN";
     public const string PurchaseReturn = "PURCHASE_RETURN";

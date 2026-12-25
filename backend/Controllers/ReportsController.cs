@@ -137,7 +137,7 @@ public class ReportsController : ControllerBase
         ws.Cell(1, 1).Style.Font.Bold = true;
         ws.Cell(1, 1).Style.Font.FontSize = 14;
 
-        var headers = new[] { "Mã SKU", "Tên sản phẩm", "Quy cách", "Loại", "ĐVT", "Tồn đầu kỳ", "Nhập trong kỳ", "Xuất trong kỳ", "Điều chỉnh", "Tồn cuối kỳ", "Giá trị tồn (theo giá nhập từng lô)" };
+        var headers = new[] { "Mã SKU", "Tên sản phẩm", "Quy cách", "Loại", "ĐVT", "Tồn đầu kỳ", "Nhập trong kỳ", "Xuất trong kỳ", "Điều chỉnh", "Tồn cuối kỳ", "Đang chuyển", "Giá trị tồn (theo giá nhập từng lô)", "Giá trị đang chuyển" };
         for (int i = 0; i < headers.Length; i++)
         {
             ws.Cell(3, i + 1).Value = headers[i];
@@ -158,7 +158,9 @@ public class ReportsController : ControllerBase
             ws.Cell(row, 8).Value = item.TotalOut;
             ws.Cell(row, 9).Value = item.TotalAdjust;
             ws.Cell(row, 10).Value = item.ClosingStock;
-            ws.Cell(row, 11).Value = item.StockValue;
+            ws.Cell(row, 11).Value = item.InTransitStock;
+            ws.Cell(row, 12).Value = item.StockValue;
+            ws.Cell(row, 13).Value = item.InTransitValue;
             row++;
         }
 
@@ -188,19 +190,20 @@ public class ReportsController : ControllerBase
                     table.ColumnsDefinition(cols =>
                     {
                         cols.RelativeColumn(1f);
-                        cols.RelativeColumn(2.5f);
-                        cols.RelativeColumn(1.5f);
-                        cols.RelativeColumn(0.8f);
-                        cols.RelativeColumn(1f);
-                        cols.RelativeColumn(1f);
-                        cols.RelativeColumn(1f);
-                        cols.RelativeColumn(1f);
-                        cols.RelativeColumn(1.5f);
+                        cols.RelativeColumn(2.2f);
+                        cols.RelativeColumn(1.4f);
+                        cols.RelativeColumn(0.7f);
+                        cols.RelativeColumn(0.9f);
+                        cols.RelativeColumn(0.9f);
+                        cols.RelativeColumn(0.9f);
+                        cols.RelativeColumn(0.9f);
+                        cols.RelativeColumn(0.9f);
+                        cols.RelativeColumn(1.4f);
                     });
 
                     table.Header(h =>
                     {
-                        foreach (var title in new[] { "SKU", "Tên sản phẩm", "Quy cách", "ĐVT", "Đầu kỳ", "Nhập", "Xuất", "Cuối kỳ", "Giá trị tồn" })
+                        foreach (var title in new[] { "SKU", "Tên sản phẩm", "Quy cách", "ĐVT", "Đầu kỳ", "Nhập", "Xuất", "Cuối kỳ", "Đang chuyển", "Giá trị tồn" })
                         {
                             h.Cell().Background(Colors.Grey.Lighten3).Padding(4).Text(title).Bold();
                         }
@@ -216,6 +219,7 @@ public class ReportsController : ControllerBase
                         table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text(item.TotalIn.ToString("N0"));
                         table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text(item.TotalOut.ToString("N0"));
                         table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text(item.ClosingStock.ToString("N0"));
+                        table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text(item.InTransitStock.ToString("N0"));
                         table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text(item.StockValue.ToString("N0"));
                     }
                 });
@@ -304,6 +308,22 @@ public class ReportsController : ControllerBase
         var from = fromDate ?? DateTime.MinValue;
         var to = toDate?.Date.AddDays(1).AddTicks(-1) ?? DateTime.MaxValue;
 
+        var transfersQuery = _db.StockTransfers
+            .Include(t => t.Details).ThenInclude(d => d.SourceBatch)
+            .Where(t => t.TransferDate <= to)
+            .AsQueryable();
+        if (warehouseId.HasValue)
+            transfersQuery = transfersQuery.Where(t => t.SourceWarehouseId == warehouseId.Value || t.DestinationWarehouseId == warehouseId.Value);
+
+        var candidateTransfers = await transfersQuery.ToListAsync();
+        var inTransitDetails = candidateTransfers
+            .Where(t =>
+                t.Status == Models.StockTransferStatus.InTransit ||
+                (t.Status == Models.StockTransferStatus.Received && t.ReceivedAt.HasValue && t.ReceivedAt.Value > to) ||
+                (t.Status == Models.StockTransferStatus.Cancelled && t.CancelledAt.HasValue && t.CancelledAt.Value > to))
+            .SelectMany(t => t.Details)
+            .ToList();
+
         return products.Select(p =>
         {
             var prodEntries = allEntries.Where(e => e.ProductId == p.Id).ToList();
@@ -318,6 +338,10 @@ public class ReportsController : ControllerBase
             var currentStockValue = prodEntries.Where(e => e.CreatedAt <= to)
                 .Sum(e => e.QuantityChange * e.InventoryBatch.ImportPrice);
 
+            var prodInTransit = inTransitDetails.Where(d => d.ProductId == p.Id).ToList();
+            var inTransitStock = prodInTransit.Sum(d => d.Quantity);
+            var inTransitValue = prodInTransit.Sum(d => d.Quantity * d.SourceBatch.ImportPrice);
+
             return new InventoryReportRow(
                 p.Id,
                 p.Sku,
@@ -330,7 +354,9 @@ public class ReportsController : ControllerBase
                 totalOut,
                 totalAdjust,
                 closing,
-                currentStockValue
+                inTransitStock,
+                currentStockValue,
+                inTransitValue
             );
         }).ToList();
     }
@@ -347,6 +373,8 @@ public class ReportsController : ControllerBase
         decimal TotalOut,
         decimal TotalAdjust,
         decimal ClosingStock,
-        decimal StockValue
+        decimal InTransitStock,
+        decimal StockValue,
+        decimal InTransitValue
     );
 }

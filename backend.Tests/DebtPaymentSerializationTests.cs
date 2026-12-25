@@ -110,16 +110,28 @@ public class DebtPaymentSerializationTests : IDisposable
         )));
 
         // Must serialize with System.Text.Json without throwing object cycle JsonException
+        int custPayId;
         var custJson = JsonSerializer.Serialize(custPayRes.Value, CreateApiJsonOptions());
         using (var doc = JsonDocument.Parse(custJson))
         {
+            custPayId = doc.RootElement.GetProperty("id").GetInt32();
+            Assert.Equal(PaymentStatus.Pending, doc.RootElement.GetProperty("status").GetString());
             Assert.Equal(100_000m, doc.RootElement.GetProperty("amount").GetDecimal());
             Assert.EndsWith("Z", doc.RootElement.GetProperty("paymentDate").GetString());
+        }
+
+        AttachUser(debtCtrl, 1, UserRoles.Admin);
+        var custApproveRes = Assert.IsType<OkObjectResult>(await debtCtrl.ApprovePayment(custPayId));
+        var custApproveJson = JsonSerializer.Serialize(custApproveRes.Value, CreateApiJsonOptions());
+        using (var doc = JsonDocument.Parse(custApproveJson))
+        {
+            Assert.Equal(PaymentStatus.Approved, doc.RootElement.GetProperty("status").GetString());
             var allocations = doc.RootElement.GetProperty("allocations");
             Assert.Equal(1, allocations.GetArrayLength());
             Assert.Equal(100_000m, allocations[0].GetProperty("amount").GetDecimal());
         }
 
+        AttachUser(debtCtrl, 2, UserRoles.Accountant);
         var supPayRes = Assert.IsType<OkObjectResult>(await debtCtrl.CreatePayment(new CreatePaymentRequest(
             TargetType: PaymentTargetTypes.Supplier,
             CustomerId: null,
@@ -132,11 +144,22 @@ public class DebtPaymentSerializationTests : IDisposable
             Note: "Chi NCC"
         )));
 
+        int supPayId;
         var supJson = JsonSerializer.Serialize(supPayRes.Value, CreateApiJsonOptions());
         using (var doc = JsonDocument.Parse(supJson))
         {
+            supPayId = doc.RootElement.GetProperty("id").GetInt32();
+            Assert.Equal(PaymentStatus.Pending, doc.RootElement.GetProperty("status").GetString());
             Assert.Equal(250_000m, doc.RootElement.GetProperty("amount").GetDecimal());
             Assert.EndsWith("Z", doc.RootElement.GetProperty("paymentDate").GetString());
+        }
+
+        AttachUser(debtCtrl, 1, UserRoles.Admin);
+        var supApproveRes = Assert.IsType<OkObjectResult>(await debtCtrl.ApprovePayment(supPayId));
+        var supApproveJson = JsonSerializer.Serialize(supApproveRes.Value, CreateApiJsonOptions());
+        using (var doc = JsonDocument.Parse(supApproveJson))
+        {
+            Assert.Equal(PaymentStatus.Approved, doc.RootElement.GetProperty("status").GetString());
             var allocations = doc.RootElement.GetProperty("allocations");
             Assert.Equal(1, allocations.GetArrayLength());
             Assert.Equal(250_000m, allocations[0].GetProperty("amount").GetDecimal());
