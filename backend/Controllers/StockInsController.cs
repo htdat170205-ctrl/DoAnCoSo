@@ -486,7 +486,7 @@ public class StockInsController : ControllerBase
                 {
                     col.Item().Text("PHIẾU NHẬP KHO").Bold().FontSize(16).AlignCenter();
                     col.Item().Text($"Mã phiếu: {stockIn.Code}  |  Trạng thái: {(stockIn.Status == VoucherStatus.Cancelled ? "ĐÃ HỦY" : "Đã xác nhận")}").AlignCenter();
-                    col.Item().PaddingTop(8).Text($"Ngày nhập: {stockIn.ImportDate:dd/MM/yyyy HH:mm}  |  Kho: {stockIn.Warehouse.Name}");
+                    col.Item().PaddingTop(8).Text($"Ngày nhập: {DebtLedgerService.ToBusinessTime(stockIn.ImportDate):dd/MM/yyyy HH:mm}  |  Kho: {stockIn.Warehouse.Name}");
                     col.Item().Text($"Nhà cung cấp: {stockIn.Supplier.Name}  |  Người lập: {stockIn.User.FullName}");
                 });
 

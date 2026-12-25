@@ -495,7 +495,7 @@ public class StockOutsController : ControllerBase
                 {
                     col.Item().Text("PHIẾU XUẤT KHO").Bold().FontSize(16).AlignCenter();
                     col.Item().Text($"Mã phiếu: {stockOut.Code}  |  Trạng thái: {(stockOut.Status == VoucherStatus.Cancelled ? "ĐÃ HỦY" : "Đã xác nhận")}").AlignCenter();
-                    col.Item().PaddingTop(8).Text($"Ngày xuất: {stockOut.ExportDate:dd/MM/yyyy HH:mm}  |  Kho: {stockOut.Warehouse.Name}");
+                    col.Item().PaddingTop(8).Text($"Ngày xuất: {DebtLedgerService.ToBusinessTime(stockOut.ExportDate):dd/MM/yyyy HH:mm}  |  Kho: {stockOut.Warehouse.Name}");
                     col.Item().Text($"Khách hàng: {stockOut.Customer.Name}  |  Người lập: {stockOut.User.FullName}");
                 });
 

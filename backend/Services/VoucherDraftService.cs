@@ -7,6 +7,16 @@ namespace WarehouseDebt.Api.Services;
 
 public static class VoucherDraftService
 {
+    private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    private static JsonSerializerOptions CreateJsonOptions()
+    {
+        var opts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        opts.Converters.Add(new UtcDateTimeJsonConverter());
+        opts.Converters.Add(new UtcNullableDateTimeJsonConverter());
+        return opts;
+    }
+
     public static async Task<VoucherDraft> CreateAsync<T>(AppDbContext db, string kind, int userId, T request)
     {
         var draft = new VoucherDraft
@@ -14,7 +24,7 @@ public static class VoucherDraftService
             Code = $"{kind}-{Guid.NewGuid():N}"[..24].ToUpperInvariant(),
             Kind = kind,
             UserId = userId,
-            Payload = JsonSerializer.Serialize(request, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            Payload = JsonSerializer.Serialize(request, JsonOptions)
         };
         db.VoucherDrafts.Add(draft);
         await db.SaveChangesAsync();
@@ -30,5 +40,5 @@ public static class VoucherDraftService
     }
 
     public static T Read<T>(VoucherDraft draft) =>
-        JsonSerializer.Deserialize<T>(draft.Payload, new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidOperationException("Phiếu không hợp lệ.");
+        JsonSerializer.Deserialize<T>(draft.Payload, JsonOptions) ?? throw new InvalidOperationException("Phiếu không hợp lệ.");
 }

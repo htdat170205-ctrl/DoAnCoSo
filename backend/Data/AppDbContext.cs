@@ -143,5 +143,22 @@ public class AppDbContext : DbContext
             .WithMany(s => s.Details)
             .HasForeignKey(d => d.StockReservationId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        var utcConverter = new Services.UtcDateTimeValueConverter();
+        var nullableUtcConverter = new Services.UtcNullableDateTimeValueConverter();
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes())
+        {
+            foreach (var property in entityType.GetProperties())
+            {
+                if (property.ClrType == typeof(DateTime))
+                {
+                    property.SetValueConverter(utcConverter);
+                }
+                else if (property.ClrType == typeof(DateTime?))
+                {
+                    property.SetValueConverter(nullableUtcConverter);
+                }
+            }
+        }
     }
 }
