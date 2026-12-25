@@ -316,13 +316,19 @@ public class WarehouseWorkflowTests : IDisposable
         await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, DateTime.UtcNow.AddDays(5), null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 20, UnitPrice: 120000) }));
 
-        var debtCtrl = new DebtsController(_db, NullLogger<DebtsController>.Instance);
-        AttachUser(debtCtrl);
+        var accountant = new User { Username = "ketoan_test", PasswordHash = "hash", FullName = "Kế toán", Role = UserRoles.Accountant };
+        _db.Users.Add(accountant);
+        await _db.SaveChangesAsync();
 
-        // Thanh toán từng phần 1,500,000 -> tự động cấn trừ hết HĐ1 (1,200,000) + 300,000 vào HĐ2
+        var debtCtrl = new DebtsController(_db, NullLogger<DebtsController>.Instance);
+        AttachUser(debtCtrl, accountant.Id);
+
+        // Thanh toán từng phần 1,500,000 -> lập chờ duyệt, Admin khác người lập duyệt để tự động cấn trừ hết HĐ1 (1,200,000) + 300,000 vào HĐ2
         var payRes = await debtCtrl.CreatePayment(new CreatePaymentRequest(
             PaymentTargetTypes.Customer, 1, null, null, null, 1500000, null, "BankTransfer", "Thanh toán FIFO"));
-        Assert.IsType<OkObjectResult>(payRes);
+        var payId = DraftId(payRes);
+        AttachUser(debtCtrl, 1);
+        Assert.IsType<OkObjectResult>(await debtCtrl.ApprovePayment(payId));
 
         var out1 = await _db.StockOuts.FindAsync(1);
         var out2 = await _db.StockOuts.FindAsync(2);

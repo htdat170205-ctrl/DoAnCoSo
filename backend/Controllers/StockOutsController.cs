@@ -346,7 +346,10 @@ public class StockOutsController : ControllerBase
                     PaymentDate = exportDate,
                     PaymentMethod = "Cash",
                     Note = $"Thanh toán khi xuất kho {code}",
-                    UserId = userId
+                    UserId = userId,
+                    Status = PaymentStatus.Approved,
+                    ApprovedByUserId = userId,
+                    ApprovedAt = exportDate
                 };
                 payment.Allocations.Add(new PaymentAllocation { StockOutId = stockOut.Id, Amount = request.PaidAmount });
                 _db.Payments.Add(payment);

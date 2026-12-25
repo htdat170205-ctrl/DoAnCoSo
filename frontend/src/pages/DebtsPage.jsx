@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react';
 import { Tabs, Table, Button, Modal, Form, InputNumber, Select, Input, Tag, Space, Drawer, Card, Row, Col, Statistic, Popconfirm, message, Typography, Divider } from 'antd';
-import { DollarOutlined, FileTextOutlined, LockOutlined, UnlockOutlined } from '@ant-design/icons';
+import { DollarOutlined, FileTextOutlined, LockOutlined, UnlockOutlined, CheckOutlined, CloseOutlined, StopOutlined, PrinterOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
 
+const PAYMENT_STATUS_META = {
+  Pending: { color: 'gold', label: 'Chờ duyệt' },
+  Approved: { color: 'green', label: 'Đã duyệt' },
+  Rejected: { color: 'red', label: 'Đã từ chối' },
+  Cancelled: { color: 'default', label: 'Đã hủy' },
+};
+
 export default function DebtsPage() {
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
   const [summary, setSummary] = useState({ receivables: [], payables: [] });
   const [payments, setPayments] = useState([]);
   const [payTotal, setPayTotal] = useState(0);
@@ -16,17 +23,25 @@ export default function DebtsPage() {
   const [payPageSize, setPayPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [paySearch, setPaySearch] = useState('');
   const [payAppliedSearch, setPayAppliedSearch] = useState('');
+  const [payStatus, setPayStatus] = useState(undefined);
   const [aging, setAging] = useState({ rows: [], bucketSummary: [] });
   const [periods, setPeriods] = useState([]);
   const [payModal, setPayModal] = useState({ open: false, targetType: 'Customer', partner: null });
+  const [reasonModal, setReasonModal] = useState({ open: false, mode: 'reject', payment: null });
   const [lockModal, setLockModal] = useState(false);
   const [ledgerDrawer, setLedgerDrawer] = useState({ open: false, data: null, targetType: 'Customer' });
   const [form] = Form.useForm();
+  const [reasonForm] = Form.useForm();
   const [lockForm] = Form.useForm();
 
   const loadPayments = async () => {
     const { data } = await client.get('/debts/payments', {
-      params: { search: payAppliedSearch || undefined, page: payPage, pageSize: payPageSize },
+      params: {
+        status: payStatus || undefined,
+        search: payAppliedSearch || undefined,
+        page: payPage,
+        pageSize: payPageSize,
+      },
     });
     setPayments(data.items);
     setPayTotal(data.totalCount);
@@ -48,7 +63,7 @@ export default function DebtsPage() {
   };
 
   useEffect(() => { loadSummaryData(); }, []);
-  useEffect(() => { loadPayments(); }, [payPage, payPageSize, payAppliedSearch]);
+  useEffect(() => { loadPayments(); }, [payPage, payPageSize, payAppliedSearch, payStatus]);
 
   const openPayModal = (targetType, partner) => {
     setPayModal({ open: true, targetType, partner });
@@ -66,11 +81,56 @@ export default function DebtsPage() {
         note: values.note,
       };
       await client.post('/debts/payments', payload);
-      message.success('Ghi nhận thanh toán & phân bổ công nợ thành công!');
+      message.success('Đã lập phiếu thu/chi ở trạng thái chờ duyệt!');
       setPayModal({ ...payModal, open: false });
       loadData();
     } catch (err) {
-      message.error(err.response?.data?.message || 'Lỗi thanh toán');
+      message.error(err.response?.data?.message || 'Lỗi lập phiếu thanh toán');
+    }
+  };
+
+  const handleApprovePayment = async (id) => {
+    try {
+      await client.post(`/debts/payments/${id}/approve`);
+      message.success('Đã duyệt phiếu và cập nhật phân bổ công nợ!');
+      loadData();
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Lỗi duyệt phiếu thu/chi');
+    }
+  };
+
+  const openReasonModal = (mode, payment) => {
+    reasonForm.resetFields();
+    setReasonModal({ open: true, mode, payment });
+  };
+
+  const handleReasonSubmit = async (values) => {
+    const { mode, payment } = reasonModal;
+    try {
+      const url = mode === 'reject'
+        ? `/debts/payments/${payment.id}/reject`
+        : `/debts/payments/${payment.id}/cancel`;
+      const { data } = await client.post(url, { reason: values.reason });
+      message.success(data.message || 'Đã cập nhật phiếu thu/chi.');
+      setReasonModal({ open: false, mode: 'reject', payment: null });
+      reasonForm.resetFields();
+      loadData();
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Không thể xử lý phiếu thu/chi');
+    }
+  };
+
+  const handlePrintPaymentPdf = async (id, code) => {
+    try {
+      const res = await client.get(`/debts/payments/${id}/pdf`, { responseType: 'blob' });
+      const href = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = `${code}.pdf`;
+      a.click();
+      URL.revokeObjectURL(href);
+    } catch {
+      message.error('Lỗi tải PDF phiếu thu/chi');
     }
   };
 
@@ -197,25 +257,50 @@ export default function DebtsPage() {
             label: 'Phiếu thu / Chi & Phân bổ',
             children: (
               <>
-                <Input.Search
-                  placeholder="Tìm mã phiếu, đối tác, ghi chú..."
-                  value={paySearch}
-                  onChange={(e) => { setPaySearch(e.target.value); if (!e.target.value) { setPayPage(1); setPayAppliedSearch(''); } }}
-                  onSearch={(v) => { setPayPage(1); setPayAppliedSearch(v.trim()); }}
-                  style={{ width: 260, marginBottom: 12 }}
-                  allowClear
-                />
+                <Space style={{ marginBottom: 12 }} wrap>
+                  <Input.Search
+                    placeholder="Tìm mã phiếu, đối tác, ghi chú, lý do..."
+                    value={paySearch}
+                    onChange={(e) => { setPaySearch(e.target.value); if (!e.target.value) { setPayPage(1); setPayAppliedSearch(''); } }}
+                    onSearch={(v) => { setPayPage(1); setPayAppliedSearch(v.trim()); }}
+                    style={{ width: 280 }}
+                    allowClear
+                  />
+                  <Select
+                    placeholder="Tất cả trạng thái"
+                    allowClear
+                    style={{ width: 170 }}
+                    value={payStatus}
+                    onChange={(v) => { setPayPage(1); setPayStatus(v); }}
+                    options={[
+                      { value: 'Pending', label: 'Chờ duyệt' },
+                      { value: 'Approved', label: 'Đã duyệt' },
+                      { value: 'Rejected', label: 'Đã từ chối' },
+                      { value: 'Cancelled', label: 'Đã hủy' },
+                    ]}
+                  />
+                </Space>
                 <Table
                   dataSource={payments}
                   rowKey="id"
                   pagination={buildTablePagination(payPage, payPageSize, payTotal, (p, ps) => { setPayPage(p); setPayPageSize(ps); })}
                   columns={[
-                    { title: 'Mã phiếu', dataIndex: 'code', width: 170 },
-                    { title: 'Ngày', dataIndex: 'paymentDate', render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
+                    { title: 'Mã phiếu', dataIndex: 'code', width: 165 },
+                    { title: 'Ngày', dataIndex: 'paymentDate', width: 130, render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
                     {
                       title: 'Loại',
                       dataIndex: 'targetType',
+                      width: 90,
                       render: (t) => <Tag color={t === 'Customer' ? 'green' : 'blue'}>{t === 'Customer' ? 'Thu KH' : 'Trả NCC'}</Tag>,
+                    },
+                    {
+                      title: 'Trạng thái',
+                      dataIndex: 'status',
+                      width: 110,
+                      render: (s) => {
+                        const meta = PAYMENT_STATUS_META[s] || { color: 'default', label: s };
+                        return <Tag color={meta.color}>{meta.label}</Tag>;
+                      },
                     },
                     { title: 'Đối tác', dataIndex: 'partnerName' },
                     { title: 'Số tiền', dataIndex: 'amount', align: 'right', render: formatCurrency },
@@ -223,13 +308,59 @@ export default function DebtsPage() {
                       title: 'Phân bổ hóa đơn (FIFO)',
                       render: (_, r) => (
                         <Space size={4} wrap>
-                          {r.allocations?.map((a, i) => (
-                            <Tag key={i} color="geekblue">{a.invoiceCode}: {formatCurrency(a.amount)}</Tag>
-                          ))}
+                          {r.allocations?.length > 0
+                            ? r.allocations.map((a, i) => (
+                              <Tag key={i} color="geekblue">{a.invoiceCode}: {formatCurrency(a.amount)}</Tag>
+                            ))
+                            : <span style={{ color: '#999' }}>—</span>}
                         </Space>
                       ),
                     },
-                    { title: 'Ghi chú', dataIndex: 'note' },
+                    {
+                      title: 'Người lập / Xử lý',
+                      render: (_, r) => (
+                        <div style={{ fontSize: 12 }}>
+                          <div>Lập: {r.createdBy}</div>
+                          {r.approvedBy && <div style={{ color: '#389e0d' }}>Duyệt: {r.approvedBy}</div>}
+                          {r.rejectedBy && <div style={{ color: '#cf1322' }}>Từ chối: {r.rejectedBy}</div>}
+                          {r.cancelledBy && <div style={{ color: '#595959' }}>Hủy: {r.cancelledBy}</div>}
+                        </div>
+                      ),
+                    },
+                    {
+                      title: 'Ghi chú / Lý do',
+                      render: (_, r) => (
+                        <div style={{ fontSize: 12 }}>
+                          {r.note && <div>{r.note}</div>}
+                          {r.rejectionReason && <div style={{ color: '#cf1322' }}>Lý do từ chối: {r.rejectionReason}</div>}
+                          {r.cancellationReason && <div style={{ color: '#595959' }}>Lý do hủy: {r.cancellationReason}</div>}
+                        </div>
+                      ),
+                    },
+                    {
+                      title: 'Thao tác',
+                      width: 170,
+                      render: (_, r) => {
+                        const canReview = hasRole('Admin') && r.status === 'Pending' && user?.id !== r.createdByUserId;
+                        const canCancel = hasRole('Admin') && r.status === 'Approved';
+                        return (
+                          <Space size={4} wrap>
+                            <Button size="small" icon={<PrinterOutlined />} title="In phiếu PDF" onClick={() => handlePrintPaymentPdf(r.id, r.code)} />
+                            {canReview && (
+                              <>
+                                <Popconfirm title={`Duyệt phiếu ${r.code} và trừ công nợ?`} onConfirm={() => handleApprovePayment(r.id)}>
+                                  <Button size="small" type="primary" icon={<CheckOutlined />} title="Duyệt phiếu" />
+                                </Popconfirm>
+                                <Button size="small" danger icon={<CloseOutlined />} title="Từ chối phiếu" onClick={() => openReasonModal('reject', r)} />
+                              </>
+                            )}
+                            {canCancel && (
+                              <Button size="small" danger icon={<StopOutlined />} title="Hủy phiếu đã duyệt" onClick={() => openReasonModal('cancel', r)} />
+                            )}
+                          </Space>
+                        );
+                      },
+                    },
                   ]}
                 />
               </>
@@ -274,11 +405,11 @@ export default function DebtsPage() {
       />
 
       <Modal
-        title={`Thanh toán công nợ (Tự động phân bổ FIFO) - ${payModal.partner?.name || ''}`}
+        title={`Lập phiếu thanh toán (Chờ duyệt) - ${payModal.partner?.name || ''}`}
         open={payModal.open}
         onCancel={() => setPayModal({ ...payModal, open: false })}
         onOk={() => form.submit()}
-        okText="Xác nhận thanh toán"
+        okText="Gửi chờ duyệt"
         cancelText="Hủy"
       >
         <Form form={form} layout="vertical" onFinish={handlePay}>
@@ -295,6 +426,28 @@ export default function DebtsPage() {
             ]} />
           </Form.Item>
           <Form.Item name="note" label="Ghi chú"><Input.TextArea rows={2} /></Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={reasonModal.mode === 'reject'
+          ? `Từ chối phiếu ${reasonModal.payment?.code || ''}`
+          : `Hủy phiếu đã duyệt ${reasonModal.payment?.code || ''}`}
+        open={reasonModal.open}
+        onCancel={() => setReasonModal({ open: false, mode: 'reject', payment: null })}
+        onOk={() => reasonForm.submit()}
+        okText={reasonModal.mode === 'reject' ? 'Xác nhận từ chối' : 'Xác nhận hủy (Ghi bút toán đảo)'}
+        okButtonProps={{ danger: true }}
+        cancelText="Đóng"
+      >
+        <Form form={reasonForm} layout="vertical" onFinish={handleReasonSubmit}>
+          <Form.Item
+            name="reason"
+            label={reasonModal.mode === 'reject' ? 'Lý do từ chối' : 'Lý do hủy phiếu'}
+            rules={[{ required: true, whitespace: true, message: 'Vui lòng nhập lý do' }]}
+          >
+            <Input.TextArea rows={3} placeholder="Nhập lý do bắt buộc..." />
+          </Form.Item>
         </Form>
       </Modal>
 

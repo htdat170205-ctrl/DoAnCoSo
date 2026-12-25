@@ -101,6 +101,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<StockReturn>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<StockReservation>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<Payment>().HasIndex(p => p.Code).IsUnique();
+        modelBuilder.Entity<Payment>().Property(p => p.Status).IsConcurrencyToken().HasDefaultValue(PaymentStatus.Approved);
         modelBuilder.Entity<AccountingPeriod>().HasIndex(p => p.PeriodKey).IsUnique();
 
         foreach (var relationship in modelBuilder.Model.GetEntityTypes().SelectMany(e => e.GetForeignKeys()))

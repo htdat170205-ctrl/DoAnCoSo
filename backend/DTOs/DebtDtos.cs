@@ -19,3 +19,7 @@ public record LockPeriodRequest(
     [Range(1, 12)] int Month,
     string? Note
 );
+
+public record ActionReasonRequest(
+    [Required(ErrorMessage = "Vui lòng nhập lý do"), MaxLength(500)] string Reason
+);

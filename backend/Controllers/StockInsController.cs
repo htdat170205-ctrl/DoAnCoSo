@@ -313,7 +313,10 @@ public class StockInsController : ControllerBase
                     PaymentDate = importDate,
                     PaymentMethod = "Cash",
                     Note = $"Thanh toán khi nhập kho {code}",
-                    UserId = userId
+                    UserId = userId,
+                    Status = PaymentStatus.Approved,
+                    ApprovedByUserId = userId,
+                    ApprovedAt = importDate
                 };
                 payment.Allocations.Add(new PaymentAllocation { StockInId = stockIn.Id, Amount = request.PaidAmount });
                 _db.Payments.Add(payment);
