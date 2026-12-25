@@ -1,23 +1,34 @@
 import { useEffect, useState } from 'react';
-import { Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, message, Typography } from 'antd';
-import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
+import { Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, Popconfirm, message, Typography } from 'antd';
+import { PlusOutlined, DeleteOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
 
+const STATUS_META = {
+  Pending: { color: 'gold', label: 'Chờ duyệt' },
+  Approved: { color: 'green', label: 'Đã duyệt' },
+  Rejected: { color: 'red', label: 'Đã từ chối' },
+};
+
 export default function StockAdjustmentPage() {
+  const { hasRole } = useAuth();
   const [list, setList] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState(undefined);
   const [warehouses, setWarehouses] = useState([]);
   const [batches, setBatches] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [rejectModal, setRejectModal] = useState({ open: false, adjustment: null });
   const [selectedWarehouseId, setSelectedWarehouseId] = useState(null);
   const [form] = Form.useForm();
+  const [rejectForm] = Form.useForm();
 
   const loadOptions = async () => {
     const [wRes, bRes] = await Promise.all([
@@ -30,7 +41,7 @@ export default function StockAdjustmentPage() {
 
   const loadList = async () => {
     const { data } = await client.get('/stockadjustments', {
-      params: { search: appliedSearch || undefined, page, pageSize },
+      params: { status: statusFilter || undefined, search: appliedSearch || undefined, page, pageSize },
     });
     setList(data.items);
     setTotalCount(data.totalCount);
@@ -41,14 +52,14 @@ export default function StockAdjustmentPage() {
   };
 
   useEffect(() => { loadOptions(); }, []);
-  useEffect(() => { loadList(); }, [page, pageSize, appliedSearch]);
+  useEffect(() => { loadList(); }, [page, pageSize, appliedSearch, statusFilter]);
 
   const warehouseBatches = batches.filter((b) => !selectedWarehouseId || b.warehouseId === selectedWarehouseId);
 
   const handleCreate = async (values) => {
     try {
       await client.post('/stockadjustments', values);
-      message.success('Đã lưu phiếu kiểm kê điều chỉnh!');
+      message.success('Đã lập phiếu kiểm kê chờ duyệt!');
       setModalOpen(false);
       form.resetFields();
       loadData();
@@ -57,11 +68,33 @@ export default function StockAdjustmentPage() {
     }
   };
 
+  const handleApprove = async (id) => {
+    try {
+      const { data } = await client.post(`/stockadjustments/${id}/approve`);
+      message.success(data.message || 'Đã duyệt phiếu kiểm kê.');
+      loadData();
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Không thể duyệt phiếu kiểm kê');
+    }
+  };
+
+  const handleReject = async (values) => {
+    try {
+      const { data } = await client.post(`/stockadjustments/${rejectModal.adjustment.id}/reject`, { reason: values.reason });
+      message.success(data.message || 'Đã từ chối phiếu kiểm kê.');
+      setRejectModal({ open: false, adjustment: null });
+      rejectForm.resetFields();
+      loadData();
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Không thể từ chối phiếu kiểm kê');
+    }
+  };
+
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Kiểm kê & Điều chỉnh Tồn kho theo Lô</Title>
-        <Space>
+        <Space wrap>
           <Input.Search
             placeholder="Tìm mã phiếu, kho, lý do..."
             value={search}
@@ -70,11 +103,25 @@ export default function StockAdjustmentPage() {
             style={{ width: 220 }}
             allowClear
           />
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-            setSelectedWarehouseId(null);
-            form.setFieldsValue({ details: [{ actualQuantity: 0 }] });
-            setModalOpen(true);
-          }}>Lập phiếu kiểm kê</Button>
+          <Select
+            placeholder="Tất cả trạng thái"
+            allowClear
+            style={{ width: 160 }}
+            value={statusFilter}
+            onChange={(v) => { setPage(1); setStatusFilter(v); }}
+            options={[
+              { value: 'Pending', label: 'Chờ duyệt' },
+              { value: 'Approved', label: 'Đã duyệt' },
+              { value: 'Rejected', label: 'Đã từ chối' },
+            ]}
+          />
+          {hasRole('Admin', 'Warehouse') && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+              setSelectedWarehouseId(null);
+              form.setFieldsValue({ details: [{ actualQuantity: 0 }] });
+              setModalOpen(true);
+            }}>Lập phiếu kiểm kê</Button>
+          )}
         </Space>
       </div>
 
@@ -94,7 +141,7 @@ export default function StockAdjustmentPage() {
                 { title: 'Sản phẩm', dataIndex: 'productName' },
                 { title: 'Mã lô', dataIndex: 'batchCode', width: 150 },
                 { title: 'Mã vạch', dataIndex: 'barcode', width: 140 },
-                { title: 'Tồn hệ thống', dataIndex: 'systemQuantity', align: 'right' },
+                { title: 'Tồn hệ thống (lúc lập)', dataIndex: 'systemQuantity', align: 'right' },
                 { title: 'Tồn thực tế', dataIndex: 'actualQuantity', align: 'right' },
                 {
                   title: 'Chênh lệch',
@@ -107,22 +154,63 @@ export default function StockAdjustmentPage() {
           ),
         }}
         columns={[
-          { title: 'Mã phiếu', dataIndex: 'code', width: 170 },
-          { title: 'Ngày kiểm kê', dataIndex: 'adjustmentDate', render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
+          { title: 'Mã phiếu', dataIndex: 'code', width: 165 },
+          { title: 'Ngày kiểm kê', dataIndex: 'adjustmentDate', width: 135, render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
+          {
+            title: 'Trạng thái',
+            dataIndex: 'status',
+            width: 110,
+            render: (s) => {
+              const meta = STATUS_META[s] || { color: 'default', label: s };
+              return <Tag color={meta.color}>{meta.label}</Tag>;
+            },
+          },
           { title: 'Kho', dataIndex: 'warehouseName' },
-          { title: 'Lý do', dataIndex: 'reason' },
-          { title: 'Người lập', dataIndex: 'createdBy' },
+          {
+            title: 'Lý do',
+            render: (_, r) => (
+              <div style={{ fontSize: 12 }}>
+                <div>{r.reason}</div>
+                {r.rejectionReason && <div style={{ color: '#cf1322' }}>Từ chối: {r.rejectionReason}</div>}
+              </div>
+            ),
+          },
+          {
+            title: 'Người lập / Xử lý',
+            render: (_, r) => (
+              <div style={{ fontSize: 12 }}>
+                <div>Lập: {r.createdBy}</div>
+                {r.approvedBy && <div style={{ color: '#389e0d' }}>Duyệt: {r.approvedBy}</div>}
+                {r.rejectedBy && <div style={{ color: '#cf1322' }}>Từ chối: {r.rejectedBy}</div>}
+              </div>
+            ),
+          },
+          ...(hasRole('Admin') ? [{
+            title: 'Thao tác',
+            width: 140,
+            render: (_, r) => r.status === 'Pending' && (
+              <Space>
+                <Popconfirm title={`Duyệt phiếu kiểm kê ${r.code} và cập nhật tồn kho?`} onConfirm={() => handleApprove(r.id)}>
+                  <Button size="small" type="primary" icon={<CheckOutlined />} title="Duyệt phiếu" />
+                </Popconfirm>
+                <Button size="small" danger icon={<CloseOutlined />} title="Từ chối phiếu" onClick={() => {
+                  rejectForm.resetFields();
+                  setRejectModal({ open: true, adjustment: r });
+                }} />
+              </Space>
+            ),
+          }] : []),
         ]}
       />
 
-      <Modal title="Phiếu Kiểm kê & Điều chỉnh theo Lô" open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()} width={760} okText="Xác nhận điều chỉnh" cancelText="Hủy">
+      <Modal title="Phiếu Kiểm kê & Điều chỉnh theo Lô (Chờ duyệt)" open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()} width={760} okText="Gửi chờ duyệt" cancelText="Hủy">
         <Form form={form} layout="vertical" onFinish={handleCreate}>
           <Space style={{ width: '100%' }} size="middle">
-            <Form.Item name="warehouseId" label="Kho kiểm kê" rules={[{ required: true }]} style={{ width: 240 }}>
+            <Form.Item name="warehouseId" label="Kho kiểm kê" rules={[{ required: true, message: 'Chọn kho kiểm kê' }]} style={{ width: 240 }}>
               <Select options={warehouses.map((w) => ({ value: w.id, label: w.name }))} onChange={setSelectedWarehouseId} />
             </Form.Item>
-            <Form.Item name="reason" label="Lý do kiểm kê" style={{ width: 440 }}>
-              <Input placeholder="Kiểm kê định kỳ / hao hụt..." />
+            <Form.Item name="reason" label="Lý do kiểm kê" rules={[{ required: true, whitespace: true, message: 'Vui lòng nhập lý do kiểm kê' }]} style={{ width: 440 }}>
+              <Input placeholder="Kiểm kê định kỳ / hao hụt / hư hỏng..." />
             </Form.Item>
           </Space>
 
@@ -131,7 +219,7 @@ export default function StockAdjustmentPage() {
               <>
                 {fields.map(({ key, name, ...restField }) => (
                   <Space key={key} style={{ display: 'flex', marginBottom: 8 }} align="baseline">
-                    <Form.Item {...restField} name={[name, 'inventoryBatchId']} rules={[{ required: true }]} style={{ width: 460 }}>
+                    <Form.Item {...restField} name={[name, 'inventoryBatchId']} rules={[{ required: true, message: 'Chọn lô hàng' }]} style={{ width: 460 }}>
                       <Select
                         showSearch
                         optionFilterProp="label"
@@ -143,7 +231,7 @@ export default function StockAdjustmentPage() {
                         }))}
                       />
                     </Form.Item>
-                    <Form.Item {...restField} name={[name, 'actualQuantity']} rules={[{ required: true }]}>
+                    <Form.Item {...restField} name={[name, 'actualQuantity']} rules={[{ required: true, message: 'Nhập SL thực tế' }]}>
                       <InputNumber min={0} placeholder="SL thực tế" style={{ width: 150 }} />
                     </Form.Item>
                     {fields.length > 1 && <Button danger icon={<DeleteOutlined />} onClick={() => remove(name)} />}
@@ -153,6 +241,22 @@ export default function StockAdjustmentPage() {
               </>
             )}
           </Form.List>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`Từ chối phiếu kiểm kê ${rejectModal.adjustment?.code || ''}`}
+        open={rejectModal.open}
+        onCancel={() => setRejectModal({ open: false, adjustment: null })}
+        onOk={() => rejectForm.submit()}
+        okText="Xác nhận từ chối"
+        okButtonProps={{ danger: true }}
+        cancelText="Đóng"
+      >
+        <Form form={rejectForm} layout="vertical" onFinish={handleReject}>
+          <Form.Item name="reason" label="Lý do từ chối" rules={[{ required: true, whitespace: true, message: 'Vui lòng nhập lý do từ chối' }]}>
+            <Input.TextArea rows={3} placeholder="Nhập lý do từ chối..." />
+          </Form.Item>
         </Form>
       </Modal>
     </div>

@@ -195,6 +195,13 @@ public class StockTransferDetail
     public decimal Quantity { get; set; }
 }
 
+public static class StockAdjustmentStatus
+{
+    public const string Pending = "Pending";
+    public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
+}
+
 public class StockAdjustment
 {
     public int Id { get; set; }
@@ -202,11 +209,25 @@ public class StockAdjustment
     [Required, MaxLength(40)]
     public string Code { get; set; } = string.Empty;
 
+    [Required, MaxLength(20)]
+    public string Status { get; set; } = StockAdjustmentStatus.Approved;
+
     public int WarehouseId { get; set; }
     public Warehouse Warehouse { get; set; } = null!;
 
     public int UserId { get; set; }
     public User User { get; set; } = null!;
+
+    public int? ApprovedByUserId { get; set; }
+    public User? ApprovedByUser { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+
+    public int? RejectedByUserId { get; set; }
+    public User? RejectedByUser { get; set; }
+    public DateTime? RejectedAt { get; set; }
+
+    [MaxLength(500)]
+    public string? RejectionReason { get; set; }
 
     public DateTime AdjustmentDate { get; set; } = DateTime.UtcNow;
 

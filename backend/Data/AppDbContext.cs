@@ -98,6 +98,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<StockOut>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<StockTransfer>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<StockAdjustment>().HasIndex(s => s.Code).IsUnique();
+        modelBuilder.Entity<StockAdjustment>().Property(s => s.Status).IsConcurrencyToken().HasDefaultValue(StockAdjustmentStatus.Approved);
         modelBuilder.Entity<StockReturn>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<StockReservation>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<Payment>().HasIndex(p => p.Code).IsUnique();
