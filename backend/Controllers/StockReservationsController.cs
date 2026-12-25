@@ -15,7 +15,12 @@ namespace WarehouseDebt.Api.Controllers;
 public class StockReservationsController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public StockReservationsController(AppDbContext db) => _db = db;
+    private readonly ILogger<StockReservationsController> _logger;
+    public StockReservationsController(AppDbContext db, ILogger<StockReservationsController> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? status)
@@ -148,7 +153,9 @@ public class StockReservationsController : ControllerBase
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi tạo đơn đặt hàng giữ chỗ.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi tạo đơn đặt hàng giữ chỗ (WarehouseId={WarehouseId}, CustomerId={CustomerId})",
+                request.WarehouseId, request.CustomerId);
+            return StatusCode(500, new { message = "Lỗi khi tạo đơn đặt hàng giữ chỗ. Vui lòng thử lại sau." });
         }
     }
 
@@ -190,7 +197,8 @@ public class StockReservationsController : ControllerBase
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi xuất kho từ đơn đặt hàng.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi xuất kho từ đơn đặt hàng (ReservationId={ReservationId})", id);
+            return StatusCode(500, new { message = "Lỗi khi xuất kho từ đơn đặt hàng. Vui lòng thử lại sau." });
         }
     }
 
@@ -229,7 +237,8 @@ public class StockReservationsController : ControllerBase
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi hủy đơn giữ chỗ.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi hủy đơn giữ chỗ (ReservationId={ReservationId})", id);
+            return StatusCode(500, new { message = "Lỗi khi hủy đơn giữ chỗ. Vui lòng thử lại sau." });
         }
     }
 }

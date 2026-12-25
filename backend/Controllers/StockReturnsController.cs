@@ -15,7 +15,12 @@ namespace WarehouseDebt.Api.Controllers;
 public class StockReturnsController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public StockReturnsController(AppDbContext db) => _db = db;
+    private readonly ILogger<StockReturnsController> _logger;
+    public StockReturnsController(AppDbContext db, ILogger<StockReturnsController> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? returnType)
@@ -162,12 +167,13 @@ public class StockReturnsController : ControllerBase
         catch (DbUpdateConcurrencyException)
         {
             await tx.RollbackAsync();
-            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+            return Conflict(new { message = "Tồn kho hoặc công nợ đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi lập phiếu khách trả hàng.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi lập phiếu khách trả hàng (StockOutId={StockOutId})", request.StockOutId);
+            return StatusCode(500, new { message = "Lỗi khi lập phiếu khách trả hàng. Vui lòng thử lại sau." });
         }
     }
 
@@ -269,12 +275,13 @@ public class StockReturnsController : ControllerBase
         catch (DbUpdateConcurrencyException)
         {
             await tx.RollbackAsync();
-            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+            return Conflict(new { message = "Tồn kho hoặc công nợ đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi lập phiếu trả hàng NCC.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi lập phiếu trả hàng NCC (StockInId={StockInId})", request.StockInId);
+            return StatusCode(500, new { message = "Lỗi khi lập phiếu trả hàng NCC. Vui lòng thử lại sau." });
         }
     }
 }

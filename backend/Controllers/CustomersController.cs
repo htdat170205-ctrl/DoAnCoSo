@@ -72,7 +72,14 @@ public class CustomersController : ControllerBase
             });
         }
 
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Conflict(new { message = "Dữ liệu khách hàng đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         return Ok(entity);
     }
 
@@ -86,7 +93,14 @@ public class CustomersController : ControllerBase
             return BadRequest(new { message = "Không thể xóa khách hàng đã có phiếu xuất." });
 
         _db.Customers.Remove(entity);
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Conflict(new { message = "Dữ liệu khách hàng đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         return NoContent();
     }
 }

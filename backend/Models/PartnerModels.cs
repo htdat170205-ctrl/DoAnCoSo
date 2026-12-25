@@ -28,6 +28,9 @@ public class Supplier
     [Column(TypeName = "decimal(18,2)")]
     public decimal CurrentDebt { get; set; }
 
+    [Timestamp]
+    public byte[] RowVersion { get; set; } = [];
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -55,6 +58,9 @@ public class Customer
 
     [Column(TypeName = "decimal(18,2)")]
     public decimal CurrentDebt { get; set; }
+
+    [Timestamp]
+    public byte[] RowVersion { get; set; } = [];
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
