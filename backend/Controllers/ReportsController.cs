@@ -165,7 +165,7 @@ public class ReportsController : ControllerBase
         ws.Columns().AdjustToContents();
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
-        return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"BaoCaoTonKho_{DateTime.Now:yyyyMMdd}.xlsx");
+        return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"BaoCaoTonKho_{Services.DebtLedgerService.ToBusinessTime(DateTime.UtcNow):yyyyMMdd}.xlsx");
     }
 
     [HttpGet("inventory/export-pdf")]
@@ -220,14 +220,15 @@ public class ReportsController : ControllerBase
                     }
                 });
 
+                var printedAt = Services.DebtLedgerService.ToBusinessTime(DateTime.UtcNow);
                 page.Footer().AlignRight().Text(x =>
                 {
-                    x.Span("Ngày xuất: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
+                    x.Span("Ngày xuất: " + printedAt.ToString("dd/MM/yyyy HH:mm"));
                 });
             });
         }).GeneratePdf();
 
-        return File(pdfBytes, "application/pdf", $"BaoCaoTonKho_{DateTime.Now:yyyyMMdd}.pdf");
+        return File(pdfBytes, "application/pdf", $"BaoCaoTonKho_{Services.DebtLedgerService.ToBusinessTime(DateTime.UtcNow):yyyyMMdd}.pdf");
     }
 
     [HttpGet("debts/export-excel")]
@@ -283,7 +284,7 @@ public class ReportsController : ControllerBase
 
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
-        return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"BaoCaoCongNo_{DateTime.Now:yyyyMMdd}.xlsx");
+        return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"BaoCaoCongNo_{Services.DebtLedgerService.ToBusinessTime(DateTime.UtcNow):yyyyMMdd}.xlsx");
     }
 
     private async Task<List<InventoryReportRow>> BuildInventoryReportData(int? warehouseId, DateTime? fromDate, DateTime? toDate)
