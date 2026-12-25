@@ -15,7 +15,12 @@ namespace WarehouseDebt.Api.Controllers;
 public class StockAdjustmentsController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public StockAdjustmentsController(AppDbContext db) => _db = db;
+    private readonly ILogger<StockAdjustmentsController> _logger;
+    public StockAdjustmentsController(AppDbContext db, ILogger<StockAdjustmentsController> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] int? warehouseId)
@@ -143,7 +148,8 @@ public class StockAdjustmentsController : ControllerBase
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi kiểm kê điều chỉnh kho.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi kiểm kê điều chỉnh kho (WarehouseId={WarehouseId})", request.WarehouseId);
+            return StatusCode(500, new { message = "Lỗi khi kiểm kê điều chỉnh kho. Vui lòng thử lại sau." });
         }
     }
 }

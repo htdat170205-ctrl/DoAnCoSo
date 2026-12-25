@@ -67,8 +67,22 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<InventoryBatch>().HasIndex(b => b.Barcode);
         modelBuilder.Entity<InventoryBatch>().Property(b => b.RemainingQuantity).IsConcurrencyToken();
         modelBuilder.Entity<InventoryBatch>().Property(b => b.ReservedQuantity).IsConcurrencyToken();
-        modelBuilder.Entity<Supplier>().HasIndex(s => s.Code).IsUnique();
-        modelBuilder.Entity<Customer>().HasIndex(c => c.Code).IsUnique();
+        var supplierEntity = modelBuilder.Entity<Supplier>();
+        supplierEntity.HasIndex(s => s.Code).IsUnique();
+        var customerEntity = modelBuilder.Entity<Customer>();
+        customerEntity.HasIndex(c => c.Code).IsUnique();
+        if (string.Equals(Database.ProviderName, "Microsoft.EntityFrameworkCore.Sqlite", StringComparison.Ordinal))
+        {
+            supplierEntity.Property(s => s.CurrentDebt).IsConcurrencyToken();
+            supplierEntity.Property(s => s.RowVersion).ValueGeneratedNever();
+            customerEntity.Property(c => c.CurrentDebt).IsConcurrencyToken();
+            customerEntity.Property(c => c.RowVersion).ValueGeneratedNever();
+        }
+        else
+        {
+            supplierEntity.Property(s => s.RowVersion).IsRowVersion();
+            customerEntity.Property(c => c.RowVersion).IsRowVersion();
+        }
         modelBuilder.Entity<StockIn>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<StockOut>().HasIndex(s => s.Code).IsUnique();
         modelBuilder.Entity<StockTransfer>().HasIndex(s => s.Code).IsUnique();

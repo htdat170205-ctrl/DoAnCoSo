@@ -17,7 +17,12 @@ namespace WarehouseDebt.Api.Controllers;
 public class StockOutsController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public StockOutsController(AppDbContext db) => _db = db;
+    private readonly ILogger<StockOutsController> _logger;
+    public StockOutsController(AppDbContext db, ILogger<StockOutsController> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] int? warehouseId, [FromQuery] int? customerId)
@@ -313,12 +318,14 @@ public class StockOutsController : ControllerBase
         catch (DbUpdateConcurrencyException)
         {
             await tx.RollbackAsync();
-            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+            return Conflict(new { message = "Tồn kho hoặc công nợ đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi tạo phiếu xuất kho.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi tạo phiếu xuất kho (DraftId={DraftId}, WarehouseId={WarehouseId}, CustomerId={CustomerId})",
+                draft.Id, request.WarehouseId, request.CustomerId);
+            return StatusCode(500, new { message = "Lỗi khi tạo phiếu xuất kho. Vui lòng thử lại sau." });
         }
     }
 
@@ -391,12 +398,13 @@ public class StockOutsController : ControllerBase
         catch (DbUpdateConcurrencyException)
         {
             await tx.RollbackAsync();
-            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+            return Conflict(new { message = "Tồn kho hoặc công nợ đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi hủy phiếu xuất.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi hủy phiếu xuất (StockOutId={StockOutId})", id);
+            return StatusCode(500, new { message = "Lỗi khi hủy phiếu xuất. Vui lòng thử lại sau." });
         }
     }
 

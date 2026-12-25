@@ -15,7 +15,12 @@ namespace WarehouseDebt.Api.Controllers;
 public class DebtsController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public DebtsController(AppDbContext db) => _db = db;
+    private readonly ILogger<DebtsController> _logger;
+    public DebtsController(AppDbContext db, ILogger<DebtsController> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     [HttpGet("summary")]
     public async Task<IActionResult> GetSummary()
@@ -481,10 +486,17 @@ public class DebtsController : ControllerBase
 
             return BadRequest(new { message = "TargetType không hợp lệ." });
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            await tx.RollbackAsync();
+            return Conflict(new { message = "Công nợ hoặc chứng từ đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi ghi nhận thanh toán.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi ghi nhận thanh toán công nợ ({TargetType}, CustomerId={CustomerId}, SupplierId={SupplierId})",
+                request.TargetType, request.CustomerId, request.SupplierId);
+            return StatusCode(500, new { message = "Lỗi khi ghi nhận thanh toán. Vui lòng thử lại sau." });
         }
     }
 

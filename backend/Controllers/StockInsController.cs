@@ -17,7 +17,12 @@ namespace WarehouseDebt.Api.Controllers;
 public class StockInsController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public StockInsController(AppDbContext db) => _db = db;
+    private readonly ILogger<StockInsController> _logger;
+    public StockInsController(AppDbContext db, ILogger<StockInsController> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] int? warehouseId, [FromQuery] int? supplierId)
@@ -279,12 +284,14 @@ public class StockInsController : ControllerBase
         catch (DbUpdateConcurrencyException)
         {
             await tx.RollbackAsync();
-            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+            return Conflict(new { message = "Tồn kho hoặc công nợ đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi tạo phiếu nhập kho.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi tạo phiếu nhập kho (DraftId={DraftId}, WarehouseId={WarehouseId}, SupplierId={SupplierId})",
+                draft.Id, request.WarehouseId, request.SupplierId);
+            return StatusCode(500, new { message = "Lỗi khi tạo phiếu nhập kho. Vui lòng thử lại sau." });
         }
     }
 
@@ -382,12 +389,13 @@ public class StockInsController : ControllerBase
         catch (DbUpdateConcurrencyException)
         {
             await tx.RollbackAsync();
-            return Conflict(new { message = "Tồn kho đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+            return Conflict(new { message = "Tồn kho hoặc công nợ đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
         }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi khi hủy phiếu nhập.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi khi hủy phiếu nhập (StockInId={StockInId})", id);
+            return StatusCode(500, new { message = "Lỗi khi hủy phiếu nhập. Vui lòng thử lại sau." });
         }
     }
 

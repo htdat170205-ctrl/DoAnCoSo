@@ -72,7 +72,14 @@ public class SuppliersController : ControllerBase
             });
         }
 
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Conflict(new { message = "Dữ liệu nhà cung cấp đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         return Ok(entity);
     }
 
@@ -86,7 +93,14 @@ public class SuppliersController : ControllerBase
             return BadRequest(new { message = "Không thể xóa nhà cung cấp đã có phiếu nhập." });
 
         _db.Suppliers.Remove(entity);
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Conflict(new { message = "Dữ liệu nhà cung cấp đã thay đổi bởi giao dịch khác. Vui lòng tải lại và thử lại." });
+        }
         return NoContent();
     }
 }

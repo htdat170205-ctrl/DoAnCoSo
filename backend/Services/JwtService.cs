@@ -17,7 +17,9 @@ public class JwtService
 
     public string GenerateToken(User user)
     {
-        var key = _config["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is not configured");
+        var key = _config["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(key) || Encoding.UTF8.GetByteCount(key) < 32)
+            throw new InvalidOperationException("Jwt:Key chưa được cấu hình hoặc ngắn hơn 32 byte. Hãy cấu hình qua User Secrets hoặc biến môi trường Jwt__Key.");
         var issuer = _config["Jwt:Issuer"] ?? "WarehouseDebtApi";
         var audience = _config["Jwt:Audience"] ?? "WarehouseDebtClient";
         var expireMinutes = int.TryParse(_config["Jwt:ExpireMinutes"], out var mins) ? mins : 480;

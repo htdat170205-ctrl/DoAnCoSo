@@ -3,10 +3,13 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using WarehouseDebt.Api.Controllers;
 using WarehouseDebt.Api.Data;
 using WarehouseDebt.Api.DTOs;
 using WarehouseDebt.Api.Models;
+using WarehouseDebt.Api.Services;
 
 namespace WarehouseDebt.Tests;
 
@@ -90,7 +93,7 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task StockIn_CreatesBatch_UpdatesDebt_AndLogsStockCard()
     {
-        var ctrl = new StockInsController(_db);
+        var ctrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(ctrl);
 
         var res = await ConfirmIn(ctrl, new CreateStockInRequest(
@@ -122,12 +125,12 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task StockOut_OverExport_ReturnsBadRequest()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-01", 10, 100000, 120000, null) }));
 
-        var outCtrl = new StockOutsController(_db);
+        var outCtrl = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(outCtrl);
         var res = await ConfirmOut(outCtrl, new CreateStockOutRequest(
             WarehouseId: 1,
@@ -148,7 +151,7 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task StockOut_FEFO_AllocatesNearestExpiryFirst()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         // Lô 1: nhập trước nhưng hạn dài hơn (10 tháng)
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-5), 0, null, null,
@@ -157,7 +160,7 @@ public class WarehouseWorkflowTests : IDisposable
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-1), 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-NEAR", 15, 105000, 125000, DateTime.UtcNow.AddMonths(1)) }));
 
-        var outCtrl = new StockOutsController(_db);
+        var outCtrl = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(outCtrl);
         var res = await ConfirmOut(outCtrl, new CreateStockOutRequest(
             WarehouseId: 1,
@@ -180,12 +183,12 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task Reservation_ProtectsAvailableStock_AndFulfillReleasesAndExports()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-RES", 50, 100000, 120000, null) }));
 
-        var resCtrl = new StockReservationsController(_db);
+        var resCtrl = new StockReservationsController(_db, NullLogger<StockReservationsController>.Instance);
         AttachUser(resCtrl);
         var reserveRes = await resCtrl.Create(new CreateReservationRequest(
             WarehouseId: 1,
@@ -197,7 +200,7 @@ public class WarehouseWorkflowTests : IDisposable
         Assert.IsType<OkObjectResult>(reserveRes);
 
         // Thử xuất thường 25 thùng -> phải bị chặn vì tồn khả dụng chỉ còn 50 - 30 = 20
-        var outCtrl = new StockOutsController(_db);
+        var outCtrl = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(outCtrl);
         var blockedOut = await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 25, UnitPrice: 120000) }));
@@ -207,7 +210,7 @@ public class WarehouseWorkflowTests : IDisposable
         Assert.IsType<OkObjectResult>(fulfillRes);
         Assert.Equal(50, (await _db.InventoryBatches.FindAsync(1))!.RemainingQuantity);
         var draft = await _db.VoucherDrafts.Where(d => d.Kind == "PX").OrderByDescending(d => d.Id).FirstAsync();
-        var outCtrl2 = new StockOutsController(_db);
+        var outCtrl2 = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(outCtrl2);
         Assert.IsType<OkObjectResult>(await outCtrl2.Approve(draft.Id));
 
@@ -219,12 +222,12 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task StockTransfer_MovesBatchBetweenWarehouses_AndLogsBothStockCards()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-TRF", 40, 100000, 120000, null) }));
 
-        var trfCtrl = new StockTransfersController(_db);
+        var trfCtrl = new StockTransfersController(_db, NullLogger<StockTransfersController>.Instance);
         AttachUser(trfCtrl);
         var res = await trfCtrl.Create(new CreateStockTransferRequest(
             SourceWarehouseId: 1,
@@ -246,17 +249,17 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task SalesReturn_RestoresBatchStock_AndReducesCustomerDebt()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-RET", 30, 100000, 120000, null) }));
 
-        var outCtrl = new StockOutsController(_db);
+        var outCtrl = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(outCtrl);
         await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, null, 0, null, null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 10, UnitPrice: 120000) }));
 
-        var retCtrl = new StockReturnsController(_db);
+        var retCtrl = new StockReturnsController(_db, NullLogger<StockReturnsController>.Instance);
         AttachUser(retCtrl);
         var res = await retCtrl.CreateSalesReturn(new CreateSalesReturnRequest(
             StockOutId: 1,
@@ -275,12 +278,12 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task DebtPayment_OverPayment_ReturnsBadRequest()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-DEBT", 10, 100000, 120000, null) })); // Nợ NCC = 1,000,000
 
-        var debtCtrl = new DebtsController(_db);
+        var debtCtrl = new DebtsController(_db, NullLogger<DebtsController>.Instance);
         AttachUser(debtCtrl);
         var res = await debtCtrl.CreatePayment(new CreatePaymentRequest(
             TargetType: PaymentTargetTypes.Supplier,
@@ -300,12 +303,12 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task DebtLedger_PartialFifoAllocation_AndPeriodLock_WorkCorrectly()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-LEDGER", 50, 100000, 120000, null) }));
 
-        var outCtrl = new StockOutsController(_db);
+        var outCtrl = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(outCtrl);
         // Tạo 2 hóa đơn xuất cho KH1: HĐ1 = 1,200,000, HĐ2 = 2,400,000 (Tổng nợ = 3,600,000)
         await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-45), 0, DateTime.UtcNow.AddDays(-35), null, "MANUAL",
@@ -313,7 +316,7 @@ public class WarehouseWorkflowTests : IDisposable
         await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, DateTime.UtcNow.AddDays(5), null, "MANUAL",
             new List<StockOutItemRequest> { new(InventoryBatchId: 1, ProductId: null, Quantity: 20, UnitPrice: 120000) }));
 
-        var debtCtrl = new DebtsController(_db);
+        var debtCtrl = new DebtsController(_db, NullLogger<DebtsController>.Instance);
         AttachUser(debtCtrl);
 
         // Thanh toán từng phần 1,500,000 -> tự động cấn trừ hết HĐ1 (1,200,000) + 300,000 vào HĐ2
@@ -330,9 +333,10 @@ public class WarehouseWorkflowTests : IDisposable
         Assert.Equal(3, ledgerEntries.Count); // 2 InvoiceOut + 1 PaymentReceipt
         Assert.Equal(2100000, ledgerEntries.Last().BalanceAfter);
 
-        // Khóa kỳ tháng hiện tại -> chặn phát sinh thanh toán mới trong kỳ đã khóa
+        // Khóa kỳ tháng hiện tại (theo giờ nghiệp vụ VN) -> chặn phát sinh thanh toán mới trong kỳ đã khóa
         var now = DateTime.UtcNow;
-        var lockRes = await debtCtrl.LockPeriod(new LockPeriodRequest(now.Year, now.Month, "Chốt sổ tháng"));
+        var bizNow = DebtLedgerService.ToBusinessTime(now);
+        var lockRes = await debtCtrl.LockPeriod(new LockPeriodRequest(bizNow.Year, bizNow.Month, "Chốt sổ tháng"));
         Assert.IsType<OkObjectResult>(lockRes);
 
         var blockedPay = await debtCtrl.CreatePayment(new CreatePaymentRequest(
@@ -343,12 +347,12 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task Replenishment_CalculatesEwmaRopEoq_AndFlagsCriticalStock()
     {
-        var inCtrl = new StockInsController(_db);
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(inCtrl);
         await ConfirmIn(inCtrl, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-20), 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-ROP", 50, 100000, 120000, null) }));
 
-        var outCtrl = new StockOutsController(_db);
+        var outCtrl = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(outCtrl);
         // Xuất 45 thùng trong 10 ngày gần đây -> tồn còn 5 (< MinStockLevel 10 và < ROP) -> phải cảnh báo CRITICAL
         await ConfirmOut(outCtrl, new CreateStockOutRequest(1, 1, DateTime.UtcNow.AddDays(-5), 0, null, null, "MANUAL",
@@ -383,7 +387,7 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task Draft_DoesNotChangeStockUntilApproved()
     {
-        var ctrl = new StockInsController(_db);
+        var ctrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(ctrl);
         var id = DraftId(await ctrl.Create(new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-DRAFT", 10, 100, 120, null) })));
@@ -397,9 +401,9 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task CancelAfterSalesReturn_DoesNotRestoreStockTwice()
     {
-        var input = new StockInsController(_db);
-        var output = new StockOutsController(_db);
-        var returns = new StockReturnsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var output = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
+        var returns = new StockReturnsController(_db, NullLogger<StockReturnsController>.Instance);
         AttachUser(input); AttachUser(output); AttachUser(returns);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-CANCEL", 30, 100, 120, null) }));
@@ -414,7 +418,7 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task Batch_RejectsStaleConcurrentUpdate()
     {
-        var input = new StockInsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(input);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-RACE", 10, 100, 120, null) }));
@@ -442,7 +446,7 @@ public class WarehouseWorkflowTests : IDisposable
         var orderResult = await orders.Create(new OrderRequest(1, 1, null,
             new List<OrderLineRequest> { new(1, unit.Id, 100, 100) }));
         var orderId = DraftId(orderResult);
-        var input = new StockInsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
         AttachUser(input);
         var received = await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-ORDER", 2, 3000, 4000, null) }, orderId));
@@ -458,8 +462,8 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task StockOut_DraftDoesNotReduceStockUntilApproved()
     {
-        var input = new StockInsController(_db);
-        var output = new StockOutsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var output = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
         AttachUser(input); AttachUser(output);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-OUT-DRAFT", 10, 100, 120, null) }));
@@ -473,8 +477,8 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task ExpiredReservation_ReleasesStock_AndCannotFulfill()
     {
-        var input = new StockInsController(_db);
-        var reservations = new StockReservationsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var reservations = new StockReservationsController(_db, NullLogger<StockReservationsController>.Instance);
         AttachUser(input); AttachUser(reservations);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-EXP", 10, 100, 120, null) }));
@@ -492,9 +496,9 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task PaidInvoice_ReturnDoesNotReduceOtherInvoiceDebt()
     {
-        var input = new StockInsController(_db);
-        var output = new StockOutsController(_db);
-        var returns = new StockReturnsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var output = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
+        var returns = new StockReturnsController(_db, NullLogger<StockReturnsController>.Instance);
         AttachUser(input); AttachUser(output); AttachUser(returns);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-PAID", 30, 100, 120, null) }));
@@ -513,9 +517,9 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task Return_UsesOriginalPrice()
     {
-        var input = new StockInsController(_db);
-        var output = new StockOutsController(_db);
-        var returns = new StockReturnsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var output = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
+        var returns = new StockReturnsController(_db, NullLogger<StockReturnsController>.Instance);
         AttachUser(input); AttachUser(output); AttachUser(returns);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-PRICE", 10, 100, 120, null) }));
@@ -528,8 +532,8 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task InventoryReport_IncludesTransfers_AndValuesStockAtPeriodEnd()
     {
-        var input = new StockInsController(_db);
-        var transfers = new StockTransfersController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var transfers = new StockTransfersController(_db, NullLogger<StockTransfersController>.Instance);
         var reports = new ReportsController(_db);
         AttachUser(input); AttachUser(transfers); AttachUser(reports);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, DateTime.UtcNow.AddDays(-10), 0, null, null,
@@ -546,21 +550,140 @@ public class WarehouseWorkflowTests : IDisposable
     [Fact]
     public async Task LockedPeriod_BlocksTransferAndAdjustment()
     {
-        var input = new StockInsController(_db);
-        var transfers = new StockTransfersController(_db);
-        var adjustments = new StockAdjustmentsController(_db);
+        var input = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var transfers = new StockTransfersController(_db, NullLogger<StockTransfersController>.Instance);
+        var adjustments = new StockAdjustmentsController(_db, NullLogger<StockAdjustmentsController>.Instance);
         AttachUser(input); AttachUser(transfers); AttachUser(adjustments);
         await ConfirmIn(input, new CreateStockInRequest(1, 1, null, 0, null, null,
             new List<StockInItemRequest> { new(1, "BC-LOCK", 10, 100, 120, null) }));
         var now = DateTime.UtcNow;
-        _db.AccountingPeriods.Add(new AccountingPeriod { Year = now.Year, Month = now.Month,
-            PeriodKey = $"{now:yyyy-MM}", IsLocked = true });
+        var bizNow = DebtLedgerService.ToBusinessTime(now);
+        _db.AccountingPeriods.Add(new AccountingPeriod { Year = bizNow.Year, Month = bizNow.Month,
+            PeriodKey = $"{bizNow:yyyy-MM}", IsLocked = true });
         await _db.SaveChangesAsync();
         Assert.IsType<BadRequestObjectResult>(await transfers.Create(new CreateStockTransferRequest(1, 2, now,
             null, new List<StockTransferItemRequest> { new(1, 2) })));
         Assert.IsType<BadRequestObjectResult>(await adjustments.Create(new CreateStockAdjustmentRequest(1, now,
             null, new List<AdjustmentItemRequest> { new(1, 8) })));
         Assert.Equal(10, (await _db.InventoryBatches.SingleAsync()).RemainingQuantity);
+    }
+
+    [Fact]
+    public async Task CustomerAndSupplier_RejectStaleConcurrentDebtUpdate()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options;
+        await using var other = new AppDbContext(options);
+
+        var cust1 = await _db.Customers.SingleAsync(c => c.Id == 1);
+        var cust2 = await other.Customers.SingleAsync(c => c.Id == 1);
+        cust1.CurrentDebt += 30000000;
+        await _db.SaveChangesAsync();
+        cust2.CurrentDebt += 30000000;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => other.SaveChangesAsync());
+
+        await using var otherSup = new AppDbContext(options);
+        var sup1 = await _db.Suppliers.SingleAsync(s => s.Id == 1);
+        var sup2 = await otherSup.Suppliers.SingleAsync(s => s.Id == 1);
+        sup1.CurrentDebt += 10000000;
+        await _db.SaveChangesAsync();
+        sup2.CurrentDebt += 10000000;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => otherSup.SaveChangesAsync());
+    }
+
+    [Fact]
+    public void SqlServerModel_ConfiguresRowVersionOnCustomerAndSupplier()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlServer("Server=localhost;Database=Dummy;")
+            .Options;
+        using var sqlDb = new AppDbContext(options);
+        var customerRowVersion = sqlDb.Model.FindEntityType(typeof(Customer))!.FindProperty(nameof(Customer.RowVersion))!;
+        var supplierRowVersion = sqlDb.Model.FindEntityType(typeof(Supplier))!.FindProperty(nameof(Supplier.RowVersion))!;
+
+        Assert.True(customerRowVersion.IsConcurrencyToken);
+        Assert.Equal(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.OnAddOrUpdate, customerRowVersion.ValueGenerated);
+        Assert.Equal("rowversion", customerRowVersion.GetColumnType());
+        Assert.True(supplierRowVersion.IsConcurrencyToken);
+        Assert.Equal(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.OnAddOrUpdate, supplierRowVersion.ValueGenerated);
+        Assert.Equal("rowversion", supplierRowVersion.GetColumnType());
+    }
+
+    [Fact]
+    public async Task DebtLedger_NegativeBalance_ThrowsInsteadOfClampingToZero()
+    {
+        var customer = await _db.Customers.FindAsync(1);
+        customer!.CurrentDebt = 100000;
+        var supplier = await _db.Suppliers.FindAsync(1);
+        supplier!.CurrentDebt = 50000;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DebtLedgerService.AppendCustomerEntry(
+                _db, customer, DebtLedgerEntryTypes.PaymentReceipt, "PT-ERR",
+                debitAmount: 0, creditAmount: 200000, entryDate: DateTime.UtcNow, userId: 1));
+        Assert.Equal(100000, customer.CurrentDebt);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DebtLedgerService.AppendSupplierEntry(
+                _db, supplier, DebtLedgerEntryTypes.PaymentDisbursement, "PC-ERR",
+                debitAmount: 0, creditAmount: 80000, entryDate: DateTime.UtcNow, userId: 1));
+        Assert.Equal(50000, supplier.CurrentDebt);
+    }
+
+    [Fact]
+    public async Task AccountingPeriod_UsesVietnamTimezone_ForUtcMidnightToSevenAm()
+    {
+        // 2026-11-30 16:59:59Z = 2026-11-30 23:59:59 +07:00 -> kỳ 2026-11
+        Assert.Equal("2026-11", DebtLedgerService.GetPeriodKey(new DateTime(2026, 11, 30, 16, 59, 59, DateTimeKind.Utc)));
+        // 2026-11-30 17:00:00Z = 2026-12-01 00:00:00 +07:00 -> kỳ 2026-12
+        Assert.Equal("2026-12", DebtLedgerService.GetPeriodKey(new DateTime(2026, 11, 30, 17, 0, 0, DateTimeKind.Utc)));
+        // 2026-11-30 23:59:59Z = 2026-12-01 06:59:59 +07:00 -> kỳ 2026-12
+        Assert.Equal("2026-12", DebtLedgerService.GetPeriodKey(new DateTime(2026, 11, 30, 23, 59, 59, DateTimeKind.Utc)));
+        // Unspecified local date preserved as business date
+        Assert.Equal("2026-12", DebtLedgerService.GetPeriodKey(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Unspecified)));
+        Assert.Equal("2026-11", DebtLedgerService.GetPeriodKey(new DateTime(2026, 11, 30, 23, 0, 0, DateTimeKind.Unspecified)));
+
+        _db.AccountingPeriods.Add(new AccountingPeriod { Year = 2026, Month = 12, PeriodKey = "2026-12", IsLocked = true });
+        await _db.SaveChangesAsync();
+
+        var errLockedDec = await DebtLedgerService.CheckPeriodLockedAsync(_db, new DateTime(2026, 11, 30, 19, 0, 0, DateTimeKind.Utc));
+        var errOpenNov = await DebtLedgerService.CheckPeriodLockedAsync(_db, new DateTime(2026, 11, 30, 16, 0, 0, DateTimeKind.Utc));
+        Assert.NotNull(errLockedDec);
+        Assert.Contains("12/2026", errLockedDec);
+        Assert.Null(errOpenNov);
+    }
+
+    [Fact]
+    public void JwtService_RejectsMissingOrShortKey()
+    {
+        var user = new User { Id = 1, Username = "u", FullName = "U", Role = UserRoles.Admin };
+        var emptyConfig = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        var shortConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = "too-short" }).Build();
+
+        Assert.Throws<InvalidOperationException>(() => new JwtService(emptyConfig).GenerateToken(user));
+        Assert.Throws<InvalidOperationException>(() => new JwtService(shortConfig).GenerateToken(user));
+    }
+
+    [Fact]
+    public async Task StockTransfersController_UnexpectedError_DoesNotExposeExceptionMessage()
+    {
+        using var brokenConn = new SqliteConnection("Filename=:memory:");
+        brokenConn.Open();
+        var brokenOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(brokenConn).Options;
+        await using var brokenDb = new AppDbContext(brokenOptions);
+        brokenDb.Database.EnsureCreated();
+        await brokenDb.Database.ExecuteSqlRawAsync("DROP TABLE Warehouses;");
+
+        var ctrl = new StockTransfersController(brokenDb, NullLogger<StockTransfersController>.Instance);
+        AttachUser(ctrl);
+        var result = await ctrl.Create(new CreateStockTransferRequest(1, 2, null, null,
+            new List<StockTransferItemRequest> { new(1, 1) }));
+
+        var obj = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(500, obj.StatusCode);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(obj.Value);
+        Assert.False(json.TryGetProperty("detail", out _));
+        Assert.DoesNotContain("no such table", json.GetProperty("message").GetString()!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Warehouses", json.GetProperty("message").GetString()!, StringComparison.OrdinalIgnoreCase);
     }
 
     public void Dispose()

@@ -15,7 +15,12 @@ namespace WarehouseDebt.Api.Controllers;
 public class StockTransfersController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public StockTransfersController(AppDbContext db) => _db = db;
+    private readonly ILogger<StockTransfersController> _logger;
+    public StockTransfersController(AppDbContext db, ILogger<StockTransfersController> logger)
+    {
+        _db = db;
+        _logger = logger;
+    }
 
     [HttpGet]
     public async Task<IActionResult> GetAll()
@@ -185,7 +190,9 @@ public class StockTransfersController : ControllerBase
         catch (Exception ex)
         {
             await tx.RollbackAsync();
-            return StatusCode(500, new { message = "Lỗi chuyển kho nội bộ.", detail = ex.Message });
+            _logger.LogError(ex, "Lỗi chuyển kho nội bộ (SourceWarehouseId={SourceWarehouseId}, DestinationWarehouseId={DestinationWarehouseId})",
+                request.SourceWarehouseId, request.DestinationWarehouseId);
+            return StatusCode(500, new { message = "Lỗi chuyển kho nội bộ. Vui lòng thử lại sau." });
         }
     }
 }

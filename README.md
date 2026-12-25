@@ -9,16 +9,24 @@
 ## Hướng dẫn chạy dự án
 
 ### 1. Chạy Backend
+Cấu hình khóa bí mật JWT (tối thiểu 32 byte, không lưu trong `appsettings.json`):
 ```powershell
 cd backend
-dotnet restore
-dotnet run --no-launch-profile --urls "http://localhost:5000"
+dotnet user-secrets set "Jwt:Key" "$(openssl rand -base64 48)"
 ```
-> *Lưu ý:* Nếu máy báo lỗi SSL NuGet (`NU1301`), khôi phục từ cache nội bộ trước:
+*(Trên môi trường Production/Staging, truyền khóa qua biến môi trường `Jwt__Key` thay cho User Secrets. Trên Windows PowerShell không có `openssl`, có thể sinh khóa bằng `[Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))`.)*
+
+```powershell
+dotnet restore
+dotnet run --urls "http://localhost:5000"
+```
+> *Lưu ý:*
+> - Nếu chạy kèm `--no-launch-profile`, hãy đặt biến môi trường `ASPNETCORE_ENVIRONMENT=Development` nếu cần Swagger UI và nạp dữ liệu/tài khoản mẫu (Swagger và seeding chỉ chạy trong môi trường `Development`).
+> - Nếu máy báo lỗi SSL NuGet (`NU1301`), khôi phục từ cache nội bộ trước:
 > `dotnet restore --source "$env:USERPROFILE\.nuget\packages" --ignore-failed-sources`
 
-- Khi khởi chạy lần đầu, hệ thống tự động tạo database `WarehouseDebtDb` trên `(localdb)\mssqllocaldb`, chạy migration và nạp dữ liệu mẫu.
-- Swagger UI: `http://localhost:5000/swagger`
+- Khi khởi chạy lần đầu, hệ thống tự động tạo database `WarehouseDebtDb` trên `(localdb)\mssqllocaldb`, chạy migration; riêng dữ liệu và tài khoản mẫu chỉ được nạp ở môi trường `Development`.
+- Swagger UI (chỉ môi trường `Development`): `http://localhost:5000/swagger`
 
 ### 2. Chạy Frontend
 ```powershell
