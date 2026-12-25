@@ -15,6 +15,8 @@ public class JwtService
         _config = config;
     }
 
+    public const string SecurityStampClaimType = "security_stamp";
+
     public string GenerateToken(User user)
     {
         var key = _config["Jwt:Key"];
@@ -24,6 +26,11 @@ public class JwtService
         var audience = _config["Jwt:Audience"] ?? "WarehouseDebtClient";
         var expireMinutes = int.TryParse(_config["Jwt:ExpireMinutes"], out var mins) ? mins : 480;
 
+        if (string.IsNullOrWhiteSpace(user.SecurityStamp))
+        {
+            user.RotateSecurityStamp();
+        }
+
         var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));
         var credentials = new SigningCredentials(securityKey, SecurityAlgorithms.HmacSha256);
 
@@ -32,7 +39,8 @@ public class JwtService
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Name, user.Username),
             new Claim("fullName", user.FullName),
-            new Claim(ClaimTypes.Role, user.Role)
+            new Claim(ClaimTypes.Role, user.Role),
+            new Claim(SecurityStampClaimType, user.SecurityStamp)
         };
 
         var token = new JwtSecurityToken(

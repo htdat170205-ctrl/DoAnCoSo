@@ -80,10 +80,25 @@ public class UsersController : ControllerBase
         if (request.Role is not (UserRoles.Admin or UserRoles.Warehouse or UserRoles.Accountant))
             return BadRequest(new { message = "Vai trò không hợp lệ." });
 
+        var roleChanged = !string.Equals(user.Role, request.Role, StringComparison.Ordinal);
+        var accountLocked = user.IsActive && !request.IsActive;
+        var accountUnlocked = !user.IsActive && request.IsActive;
+
         user.FullName = request.FullName.Trim();
         user.Email = request.Email?.Trim();
         user.Role = request.Role;
         user.IsActive = request.IsActive;
+
+        if (roleChanged || accountLocked)
+        {
+            user.RotateSecurityStamp();
+        }
+
+        if (accountUnlocked)
+        {
+            user.FailedLoginAttempts = 0;
+            user.LockoutEndUtc = null;
+        }
 
         if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
         {
@@ -115,6 +130,9 @@ public class UsersController : ControllerBase
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.TemporaryPassword);
         user.MustChangePassword = true;
+        user.FailedLoginAttempts = 0;
+        user.LockoutEndUtc = null;
+        user.RotateSecurityStamp();
 
         if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
         {

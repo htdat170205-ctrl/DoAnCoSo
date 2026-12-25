@@ -14,15 +14,25 @@ client.interceptors.request.use((config) => {
   return config;
 });
 
+let isRedirectingToLogin = false;
+
 client.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401 && !window.location.pathname.includes('/login')) {
+    const status = err.response?.status;
+    const requestUrl = err.config?.url || '';
+    const isLoginRequest = requestUrl.includes('/auth/login');
+
+    if (status === 401 && !isLoginRequest) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      window.location.href = '/login';
+      window.dispatchEvent(new CustomEvent('auth:unauthorized'));
+      if (!window.location.pathname.includes('/login') && !isRedirectingToLogin) {
+        isRedirectingToLogin = true;
+        window.location.href = '/login';
+      }
     } else if (
-      err.response?.status === 403 &&
+      status === 403 &&
       err.response?.data?.code === 'MUST_CHANGE_PASSWORD' &&
       !window.location.pathname.includes('/change-password') &&
       !window.location.pathname.includes('/login')

@@ -14,8 +14,10 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<JwtService>();
 builder.Services.AddHostedService<ReservationExpiryWorker>();
+builder.Services.AddRateLimiter(options => LoginRateLimitPolicy.Configure(options, builder.Configuration));
 
 var jwtKey = builder.Configuration["Jwt:Key"];
 if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
@@ -38,6 +40,23 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidIssuer = builder.Configuration["Jwt:Issuer"],
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var timeProvider = context.HttpContext.RequestServices.GetService<TimeProvider>();
+                var (isValid, reason) = await TokenSecurityValidator.ValidateAsync(
+                    context.Principal,
+                    db,
+                    timeProvider,
+                    context.HttpContext.RequestAborted);
+                if (!isValid)
+                {
+                    context.Fail(reason ?? "Phiên đăng nhập không hợp lệ.");
+                }
+            }
         };
     });
 
@@ -111,6 +130,7 @@ app.UseExceptionHandler(errorApp =>
         await context.Response.WriteAsJsonAsync(new { message = "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau." });
     });
 });
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseMiddleware<MustChangePasswordMiddleware>();
 app.UseAuthorization();

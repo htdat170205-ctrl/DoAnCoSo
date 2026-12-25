@@ -30,5 +30,16 @@ public class User
 
     public bool IsActive { get; set; } = true;
     public bool MustChangePassword { get; set; }
+    public int FailedLoginAttempts { get; set; }
+    public DateTime? LockoutEndUtc { get; set; }
+
+    [Required, MaxLength(64)]
+    public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public void RotateSecurityStamp()
+    {
+        SecurityStamp = Guid.NewGuid().ToString("N");
+    }
 }
