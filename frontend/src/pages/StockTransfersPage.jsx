@@ -2,30 +2,46 @@ import { useEffect, useState } from 'react';
 import { Table, Button, Modal, Form, Select, InputNumber, Input, Space, message, Typography, Divider } from 'antd';
 import { PlusOutlined, DeleteOutlined, SwapOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import client from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 
 const { Title } = Typography;
 
 export default function StockTransfersPage() {
   const [list, setList] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [warehouses, setWarehouses] = useState([]);
   const [batches, setBatches] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [sourceWarehouseId, setSourceWarehouseId] = useState(null);
   const [form] = Form.useForm();
 
-  const loadData = async () => {
-    const [tRes, wRes, bRes] = await Promise.all([
-      client.get('/stocktransfers'),
-      client.get('/warehouses'),
+  const loadOptions = async () => {
+    const [wRes, bRes] = await Promise.all([
+      client.get('/warehouses/options'),
       client.get('/products/batches', { params: { inStockOnly: true } }),
     ]);
-    setList(tRes.data);
     setWarehouses(wRes.data);
     setBatches(bRes.data);
   };
 
-  useEffect(() => { loadData(); }, []);
+  const loadList = async () => {
+    const { data } = await client.get('/stocktransfers', {
+      params: { search: appliedSearch || undefined, page, pageSize },
+    });
+    setList(data.items);
+    setTotalCount(data.totalCount);
+  };
+
+  const loadData = async () => {
+    await Promise.all([loadList(), loadOptions()]);
+  };
+
+  useEffect(() => { loadOptions(); }, []);
+  useEffect(() => { loadList(); }, [page, pageSize, appliedSearch]);
 
   const srcBatches = batches.filter((b) => !sourceWarehouseId || b.warehouseId === sourceWarehouseId);
 
@@ -43,18 +59,29 @@ export default function StockTransfersPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Chuyển Kho Nội Bộ</Title>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-          setSourceWarehouseId(null);
-          form.setFieldsValue({ details: [{ quantity: 1 }] });
-          setModalOpen(true);
-        }}>Lập phiếu chuyển kho</Button>
+        <Space>
+          <Input.Search
+            placeholder="Tìm mã phiếu, kho..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+            setSourceWarehouseId(null);
+            form.setFieldsValue({ details: [{ quantity: 1 }] });
+            setModalOpen(true);
+          }}>Lập phiếu chuyển kho</Button>
+        </Space>
       </div>
 
       <Table
         dataSource={list}
         rowKey="id"
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         expandable={{
           expandedRowRender: (r) => (
             <Table

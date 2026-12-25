@@ -39,6 +39,9 @@ public class StockIn
     [Column(TypeName = "decimal(18,2)")]
     public decimal ReturnedAmount { get; set; }
 
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal RefundedAmount { get; set; }
+
     public DateTime? DueDate { get; set; }
 
     [Required, MaxLength(20)]
@@ -108,6 +111,9 @@ public class StockOut
 
     [Column(TypeName = "decimal(18,2)")]
     public decimal ReturnedAmount { get; set; }
+
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal RefundedAmount { get; set; }
 
     public DateTime? DueDate { get; set; }
 

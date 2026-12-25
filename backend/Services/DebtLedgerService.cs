@@ -55,7 +55,8 @@ public static class DebtLedgerService
         string? note = null,
         int? stockOutId = null,
         int? paymentId = null,
-        int? stockReturnId = null)
+        int? stockReturnId = null,
+        int? returnRefundId = null)
     {
         var newBalance = customer.CurrentDebt + debitAmount - creditAmount;
         if (newBalance < 0)
@@ -75,6 +76,7 @@ public static class DebtLedgerService
             StockOutId = stockOutId,
             PaymentId = paymentId,
             StockReturnId = stockReturnId,
+            ReturnRefundId = returnRefundId,
             DebitAmount = debitAmount,
             CreditAmount = creditAmount,
             BalanceAfter = newBalance,
@@ -96,7 +98,8 @@ public static class DebtLedgerService
         string? note = null,
         int? stockInId = null,
         int? paymentId = null,
-        int? stockReturnId = null)
+        int? stockReturnId = null,
+        int? returnRefundId = null)
     {
         var newBalance = supplier.CurrentDebt + debitAmount - creditAmount;
         if (newBalance < 0)
@@ -116,6 +119,7 @@ public static class DebtLedgerService
             StockInId = stockInId,
             PaymentId = paymentId,
             StockReturnId = stockReturnId,
+            ReturnRefundId = returnRefundId,
             DebitAmount = debitAmount,
             CreditAmount = creditAmount,
             BalanceAfter = newBalance,

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using WarehouseDebt.Api.Data;
+using WarehouseDebt.Api.DTOs;
 using WarehouseDebt.Api.Models;
 
 namespace WarehouseDebt.Api.Controllers;
@@ -42,12 +43,90 @@ public class PurchaseOrdersController : ControllerBase
         return Ok(new { conversion.ProductId, conversion.UnitId, conversion.Factor });
     }
 
+    [HttpGet("options")]
+    public async Task<IActionResult> GetOptions() => Ok(await _db.PurchaseOrders
+        .Where(o => o.Status != "Received")
+        .OrderByDescending(o => o.OrderDate)
+        .ThenByDescending(o => o.Id)
+        .Select(o => new
+        {
+            o.Id,
+            o.Code,
+            o.SupplierId,
+            SupplierName = o.Supplier.Name,
+            o.WarehouseId,
+            WarehouseName = o.Warehouse.Name,
+            o.OrderDate,
+            o.Status,
+            o.Note,
+            Lines = o.Lines.Select(l => new
+            {
+                l.ProductId,
+                ProductName = l.Product.Name,
+                l.UnitId,
+                UnitName = l.Unit.Name,
+                l.Factor,
+                l.Quantity,
+                l.ReceivedBaseQuantity,
+                l.UnitPrice
+            })
+        }).ToListAsync());
+
     [HttpGet]
-    public async Task<IActionResult> List() => Ok(await _db.PurchaseOrders.OrderByDescending(o => o.Id)
-        .Select(o => new { o.Id, o.Code, o.SupplierId, SupplierName = o.Supplier.Name, o.WarehouseId,
-            WarehouseName = o.Warehouse.Name, o.OrderDate, o.Status, o.Note,
-            Lines = o.Lines.Select(l => new { l.ProductId, ProductName = l.Product.Name, l.UnitId,
-                UnitName = l.Unit.Name, l.Factor, l.Quantity, l.ReceivedBaseQuantity, l.UnitPrice }) }).ToListAsync());
+    public async Task<IActionResult> List(
+        [FromQuery] string? status = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
+    {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.PurchaseOrders.AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(status))
+            query = query.Where(o => o.Status == status);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(o =>
+                o.Code.ToLower().Contains(term) ||
+                o.Supplier.Name.ToLower().Contains(term) ||
+                o.Warehouse.Name.ToLower().Contains(term) ||
+                (o.Note != null && o.Note.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var items = await query
+            .OrderByDescending(o => o.OrderDate)
+            .ThenByDescending(o => o.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
+            .Select(o => new
+            {
+                o.Id,
+                o.Code,
+                o.SupplierId,
+                SupplierName = o.Supplier.Name,
+                o.WarehouseId,
+                WarehouseName = o.Warehouse.Name,
+                o.OrderDate,
+                o.Status,
+                o.Note,
+                Lines = o.Lines.Select(l => new
+                {
+                    l.ProductId,
+                    ProductName = l.Product.Name,
+                    l.UnitId,
+                    UnitName = l.Unit.Name,
+                    l.Factor,
+                    l.Quantity,
+                    l.ReceivedBaseQuantity,
+                    l.UnitPrice
+                })
+            })
+            .ToListAsync();
+
+        return Ok(new PagedResult<object>(items.Cast<object>().ToList(), totalCount, pNum, pSize));
+    }
 
     [HttpPost]
     [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]

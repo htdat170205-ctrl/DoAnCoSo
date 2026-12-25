@@ -15,9 +15,31 @@ public class CategoriesController : ControllerBase
     private readonly AppDbContext _db;
     public CategoriesController(AppDbContext db) => _db = db;
 
+    [HttpGet("options")]
+    public async Task<IActionResult> GetOptions() =>
+        Ok(await _db.Categories.OrderBy(c => c.Name).ThenBy(c => c.Id).Select(c => new { c.Id, c.Name }).ToListAsync());
+
     [HttpGet]
-    public async Task<IActionResult> GetAll() =>
-        Ok(await _db.Categories.OrderBy(c => c.Name).ToListAsync());
+    public async Task<IActionResult> GetAll([FromQuery] string? search, [FromQuery] int? page = null, [FromQuery] int? pageSize = null)
+    {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.Categories.AsQueryable();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(c => c.Name.ToLower().Contains(term) || (c.Description != null && c.Description.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var items = await query
+            .OrderBy(c => c.Name)
+            .ThenBy(c => c.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
+            .ToListAsync();
+
+        return Ok(new PagedResult<Category>(items, totalCount, pNum, pSize));
+    }
 
     [HttpPost]
     [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]

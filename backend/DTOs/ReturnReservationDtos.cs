@@ -11,13 +11,27 @@ public record ReturnItemRequest(
 public record CreateSalesReturnRequest(
     int StockOutId,
     string? Reason,
-    [MinLength(1)] List<ReturnItemRequest> Details
+    [MinLength(1)] List<ReturnItemRequest> Details,
+    bool AllowRefund = false,
+    string? RefundMethod = null,
+    DateTime? ReturnDate = null,
+    string? RefundNote = null
 );
 
 public record CreatePurchaseReturnRequest(
     int StockInId,
     string? Reason,
-    [MinLength(1)] List<ReturnItemRequest> Details
+    [MinLength(1)] List<ReturnItemRequest> Details,
+    bool AllowRefund = false,
+    string? RefundMethod = null,
+    DateTime? ReturnDate = null,
+    string? RefundNote = null
+);
+
+public record CreateReturnRefundRequest(
+    [Required] string PaymentMethod, // "Cash" | "BankTransfer"
+    DateTime? RefundDate = null,
+    string? Note = null
 );
 
 public record ReservationItemRequest(

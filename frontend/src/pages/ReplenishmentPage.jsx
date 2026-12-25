@@ -31,7 +31,7 @@ export default function ReplenishmentPage() {
   const [form] = Form.useForm();
 
   useEffect(() => {
-    Promise.all([client.get('/warehouses'), client.get('/suppliers')]).then(([w, s]) => {
+    Promise.all([client.get('/warehouses/options'), client.get('/suppliers/options')]).then(([w, s]) => {
       setWarehouses(w.data);
       setSuppliers(s.data);
     });

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AppLayout from './components/AppLayout';
 import LoginPage from './pages/LoginPage';
+import ChangePasswordPage from './pages/ChangePasswordPage';
 import DashboardPage from './pages/DashboardPage';
 import ProductsPage from './pages/ProductsPage';
 import CategoriesUnitsPage from './pages/CategoriesUnitsPage';
@@ -24,6 +25,7 @@ import AuditLogsPage from './pages/AuditLogsPage';
 function ProtectedRoute({ children, roles }) {
   const { user, hasRole } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
+  if (user.mustChangePassword) return <Navigate to="/change-password" replace />;
   if (roles && !hasRole(...roles)) return <Navigate to="/" replace />;
   return children;
 }
@@ -34,6 +36,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/change-password" element={<ChangePasswordPage />} />
           <Route
             path="/"
             element={
@@ -52,7 +55,7 @@ export default function App() {
             <Route path="stock-in" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockInPage /></ProtectedRoute>} />
             <Route path="stock-out" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockOutPage /></ProtectedRoute>} />
             <Route path="stock-transfers" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockTransfersPage /></ProtectedRoute>} />
-            <Route path="stock-returns" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockReturnsPage /></ProtectedRoute>} />
+            <Route path="stock-returns" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockReturnsPage /></ProtectedRoute>} />
             <Route path="stock-reservations" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockReservationsPage /></ProtectedRoute>} />
             <Route path="stock-adjustments" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockAdjustmentPage /></ProtectedRoute>} />
             <Route path="stock-card" element={<StockCardPage />} />

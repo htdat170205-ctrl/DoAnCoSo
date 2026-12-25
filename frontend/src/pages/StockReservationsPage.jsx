@@ -2,12 +2,17 @@ import { useEffect, useState } from 'react';
 import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, message, Typography, Divider } from 'antd';
 import { PlusOutlined, DeleteOutlined, CheckCircleOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import client, { formatCurrency } from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 
 const { Title } = Typography;
 
 export default function StockReservationsPage() {
   const [list, setList] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [warehouses, setWarehouses] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -15,20 +20,31 @@ export default function StockReservationsPage() {
   const [selectedWarehouseId, setSelectedWarehouseId] = useState(null);
   const [form] = Form.useForm();
 
-  const loadData = async () => {
-    const [rRes, wRes, cRes, bRes] = await Promise.all([
-      client.get('/stockreservations'),
-      client.get('/warehouses'),
-      client.get('/customers'),
+  const loadOptions = async () => {
+    const [wRes, cRes, bRes] = await Promise.all([
+      client.get('/warehouses/options'),
+      client.get('/customers/options'),
       client.get('/products/batches', { params: { inStockOnly: true } }),
     ]);
-    setList(rRes.data);
     setWarehouses(wRes.data);
     setCustomers(cRes.data);
     setBatches(bRes.data);
   };
 
-  useEffect(() => { loadData(); }, []);
+  const loadList = async () => {
+    const { data } = await client.get('/stockreservations', {
+      params: { search: appliedSearch || undefined, page, pageSize },
+    });
+    setList(data.items);
+    setTotalCount(data.totalCount);
+  };
+
+  const loadData = async () => {
+    await Promise.all([loadList(), loadOptions()]);
+  };
+
+  useEffect(() => { loadOptions(); }, []);
+  useEffect(() => { loadList(); }, [page, pageSize, appliedSearch]);
 
   const availBatches = batches.filter((b) => (!selectedWarehouseId || b.warehouseId === selectedWarehouseId) && b.availableQuantity > 0);
 
@@ -69,18 +85,29 @@ export default function StockReservationsPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Đặt hàng trước & Dự giữ Tồn kho (Stock Reservation)</Title>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-          setSelectedWarehouseId(null);
-          form.setFieldsValue({ expiresAt: dayjs().add(3, 'day'), details: [{ quantity: 1 }] });
-          setModalOpen(true);
-        }}>Tạo đơn giữ chỗ</Button>
+        <Space>
+          <Input.Search
+            placeholder="Tìm mã đơn, KH..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+            setSelectedWarehouseId(null);
+            form.setFieldsValue({ expiresAt: dayjs().add(3, 'day'), details: [{ quantity: 1 }] });
+            setModalOpen(true);
+          }}>Tạo đơn giữ chỗ</Button>
+        </Space>
       </div>
 
       <Table
         dataSource={list}
         rowKey="id"
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         expandable={{
           expandedRowRender: (r) => (
             <Table

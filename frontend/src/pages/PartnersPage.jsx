@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Table, Button, Space, Modal, Form, Input, InputNumber, Tag, message, Popconfirm, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
-import client, { formatCurrency } from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
@@ -14,16 +14,30 @@ export default function PartnersPage({ type }) {
   const { hasRole } = useAuth();
   const canEdit = hasRole('Admin', 'Accountant');
   const [list, setList] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form] = Form.useForm();
 
+  useEffect(() => {
+    setPage(1);
+    setSearch('');
+    setAppliedSearch('');
+  }, [type]);
+
   const loadData = async () => {
-    const { data } = await client.get(endpoint);
-    setList(data);
+    const { data } = await client.get(endpoint, {
+      params: { search: appliedSearch || undefined, page, pageSize },
+    });
+    setList(data.items);
+    setTotalCount(data.totalCount);
   };
 
-  useEffect(() => { loadData(); }, [type]);
+  useEffect(() => { loadData(); }, [type, page, pageSize, appliedSearch]);
 
   const openModal = (record = null) => {
     setEditing(record);
@@ -58,13 +72,24 @@ export default function PartnersPage({ type }) {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>{title}</Title>
-        {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm mới</Button>}
+        <Space>
+          <Input.Search
+            placeholder="Tìm mã, tên, SĐT..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm mới</Button>}
+        </Space>
       </div>
       <Table
         dataSource={list}
         rowKey="id"
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         columns={[
           { title: 'Mã', dataIndex: 'code', width: 90 },
           { title: 'Tên đối tác', dataIndex: 'name' },

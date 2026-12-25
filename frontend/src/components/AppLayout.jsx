@@ -28,7 +28,7 @@ const roleLabels = {
 };
 
 export default function AppLayout() {
-  const { user, logout, hasRole } = useAuth();
+  const { user, logout, updateAuth, hasRole } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -71,6 +71,7 @@ export default function AppLayout() {
       : [
           { key: '/stock-in', icon: <ImportOutlined />, label: 'Phiếu nhập kho' },
           { key: '/stock-out', icon: <ExportOutlined />, label: 'Phiếu xuất kho' },
+          { key: '/stock-returns', icon: <AuditOutlined />, label: 'Hoàn trả & Hoàn tiền' },
           { key: '/stock-card', icon: <HistoryOutlined />, label: 'Thẻ kho (Biến động)' },
         ]),
     ...(hasRole('Admin', 'Accountant')
@@ -87,7 +88,10 @@ export default function AppLayout() {
 
   const handleChangePassword = async (values) => {
     try {
-      await client.post('/auth/change-password', values);
+      const { data } = await client.post('/auth/change-password', values);
+      if (data?.token && data?.user) {
+        updateAuth(data.token, data.user);
+      }
       message.success('Đổi mật khẩu thành công!');
       setPwdModalOpen(false);
       form.resetFields();

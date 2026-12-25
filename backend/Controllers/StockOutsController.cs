@@ -24,9 +24,56 @@ public class StockOutsController : ControllerBase
         _logger = logger;
     }
 
-    [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] int? warehouseId, [FromQuery] int? customerId)
+    [HttpGet("options")]
+    public async Task<IActionResult> GetOptions()
     {
+        var list = await _db.StockOuts
+            .Include(s => s.Customer)
+            .Include(s => s.Details).ThenInclude(d => d.Product)
+            .Include(s => s.Details).ThenInclude(d => d.InventoryBatch)
+            .Where(s => s.Status != VoucherStatus.Cancelled)
+            .OrderByDescending(s => s.ExportDate)
+            .ThenByDescending(s => s.Id)
+            .Select(s => new
+            {
+                s.Id,
+                s.Code,
+                s.Status,
+                s.CustomerId,
+                CustomerName = s.Customer.Name,
+                s.ExportDate,
+                s.TotalAmount,
+                s.PaidAmount,
+                s.ReturnedAmount,
+                s.RefundedAmount,
+                RemainingDebt = Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount),
+                Details = s.Details.Select(d => new
+                {
+                    d.Id,
+                    d.ProductId,
+                    d.InventoryBatchId,
+                    ProductSku = d.Product.Sku,
+                    ProductName = d.Product.Name,
+                    BatchCode = d.InventoryBatch.BatchCode,
+                    d.Quantity,
+                    d.UnitPrice,
+                    d.TotalPrice
+                })
+            })
+            .ToListAsync();
+        return Ok(list);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int? warehouseId = null,
+        [FromQuery] int? customerId = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
+    {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
         var query = _db.StockOuts
             .Include(s => s.Warehouse)
             .Include(s => s.Customer)
@@ -37,8 +84,22 @@ public class StockOutsController : ControllerBase
 
         if (warehouseId.HasValue) query = query.Where(s => s.WarehouseId == warehouseId.Value);
         if (customerId.HasValue) query = query.Where(s => s.CustomerId == customerId.Value);
+        if (!string.IsNullOrWhiteSpace(status)) query = query.Where(s => s.Status == status);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(s =>
+                s.Code.ToLower().Contains(term) ||
+                s.Customer.Name.ToLower().Contains(term) ||
+                (s.Note != null && s.Note.ToLower().Contains(term)));
+        }
 
-        var list = await query.OrderByDescending(s => s.ExportDate).ThenByDescending(s => s.Id)
+        var totalCount = await query.CountAsync();
+        var list = await query
+            .OrderByDescending(s => s.ExportDate)
+            .ThenByDescending(s => s.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(s => new
             {
                 s.Id,
@@ -53,9 +114,10 @@ public class StockOutsController : ControllerBase
                 s.TotalAmount,
                 s.PaidAmount,
                 s.ReturnedAmount,
-                RemainingDebt = s.Status == VoucherStatus.Cancelled ? 0 : Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount),
+                s.RefundedAmount,
+                RemainingDebt = s.Status == VoucherStatus.Cancelled ? 0 : Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount),
                 s.DueDate,
-                IsOverdue = s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0,
+                IsOverdue = s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0,
                 s.Note,
                 Details = s.Details.Select(d => new
                 {
@@ -73,7 +135,7 @@ public class StockOutsController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(list);
+        return Ok(new PagedResult<object>(list.Cast<object>().ToList(), totalCount, pNum, pSize));
     }
 
     [HttpPost]

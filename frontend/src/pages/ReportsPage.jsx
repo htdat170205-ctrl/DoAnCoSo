@@ -29,7 +29,7 @@ export default function ReportsPage() {
   };
 
   useEffect(() => {
-    client.get('/warehouses').then((res) => setWarehouses(res.data));
+    client.get('/warehouses/options').then((res) => setWarehouses(res.data));
   }, []);
 
   useEffect(() => {

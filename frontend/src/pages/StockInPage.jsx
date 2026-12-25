@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, message, Typography, Divider } from 'antd';
 import { PlusOutlined, DeleteOutlined, PrinterOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import client, { formatCurrency } from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
@@ -16,6 +16,11 @@ export default function StockInPage() {
   const canRecordPayment = hasRole('Admin');
   const [draftVersion, setDraftVersion] = useState(0);
   const [list, setList] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [warehouses, setWarehouses] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -25,23 +30,35 @@ export default function StockInPage() {
   const [form] = Form.useForm();
   const detailValues = Form.useWatch('details', { form, preserve: true }) || [];
 
-  const loadData = async () => {
-    const [siRes, wRes, sRes, pRes] = await Promise.all([
-      client.get('/stockins'),
-      client.get('/warehouses'),
-      client.get('/suppliers'),
-      client.get('/products'),
+  const loadOptions = async () => {
+    const [wRes, sRes, pRes, convRes, orderRes] = await Promise.all([
+      client.get('/warehouses/options'),
+      client.get('/suppliers/options'),
+      client.get('/products/options'),
+      client.get('/purchaseorders/conversions'),
+      client.get('/purchaseorders/options'),
     ]);
-    setList(siRes.data);
     setWarehouses(wRes.data);
     setSuppliers(sRes.data);
     setProducts(pRes.data);
-    setConversions((await client.get('/purchaseorders/conversions')).data);
-    const orderRes = await client.get('/purchaseorders');
-    setOrders(orderRes.data.filter(o => o.status !== 'Received'));
+    setConversions(convRes.data);
+    setOrders(orderRes.data);
   };
 
-  useEffect(() => { loadData(); }, []);
+  const loadList = async () => {
+    const { data } = await client.get('/stockins', {
+      params: { search: appliedSearch || undefined, page, pageSize },
+    });
+    setList(data.items);
+    setTotalCount(data.totalCount);
+  };
+
+  const loadData = async () => {
+    await Promise.all([loadList(), loadOptions()]);
+  };
+
+  useEffect(() => { loadOptions(); }, []);
+  useEffect(() => { loadList(); }, [page, pageSize, appliedSearch]);
 
   const handleCreate = async (values) => {
     try {
@@ -95,14 +112,24 @@ export default function StockInPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Phiếu Nhập Kho (Theo Lô, Mã vạch & Giá lô)</Title>
-        {canCreate && (
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-            form.setFieldsValue({ importDate: dayjs(), paidAmount: 0, details: [{ quantity: 1, importPrice: 0, salePrice: 0 }] });
-            setModalOpen(true);
-          }}>Tạo phiếu nhập</Button>
-        )}
+        <Space>
+          <Input.Search
+            placeholder="Tìm mã phiếu, NCC..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          {canCreate && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => {
+              form.setFieldsValue({ importDate: dayjs(), paidAmount: 0, details: [{ quantity: 1, importPrice: 0, salePrice: 0 }] });
+              setModalOpen(true);
+            }}>Tạo phiếu nhập</Button>
+          )}
+        </Space>
       </div>
 
       <PendingVouchers kind="PN" products={products} warehouses={warehouses} partners={suppliers}
@@ -111,6 +138,7 @@ export default function StockInPage() {
       <Table
         dataSource={list}
         rowKey="id"
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         expandable={{
           expandedRowRender: (r) => (
             <Table

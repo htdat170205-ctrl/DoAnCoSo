@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Tabs, Table, Button, Modal, Form, InputNumber, Select, Input, Tag, Space, Drawer, Card, Row, Col, Statistic, Popconfirm, message, Typography, Divider } from 'antd';
 import { DollarOutlined, FileTextOutlined, LockOutlined, UnlockOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import client, { formatCurrency } from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
@@ -11,6 +11,11 @@ export default function DebtsPage() {
   const { hasRole } = useAuth();
   const [summary, setSummary] = useState({ receivables: [], payables: [] });
   const [payments, setPayments] = useState([]);
+  const [payTotal, setPayTotal] = useState(0);
+  const [payPage, setPayPage] = useState(1);
+  const [payPageSize, setPayPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [paySearch, setPaySearch] = useState('');
+  const [payAppliedSearch, setPayAppliedSearch] = useState('');
   const [aging, setAging] = useState({ rows: [], bucketSummary: [] });
   const [periods, setPeriods] = useState([]);
   const [payModal, setPayModal] = useState({ open: false, targetType: 'Customer', partner: null });
@@ -19,20 +24,31 @@ export default function DebtsPage() {
   const [form] = Form.useForm();
   const [lockForm] = Form.useForm();
 
-  const loadData = async () => {
-    const [sumRes, payRes, agingRes, periodRes] = await Promise.all([
+  const loadPayments = async () => {
+    const { data } = await client.get('/debts/payments', {
+      params: { search: payAppliedSearch || undefined, page: payPage, pageSize: payPageSize },
+    });
+    setPayments(data.items);
+    setPayTotal(data.totalCount);
+  };
+
+  const loadSummaryData = async () => {
+    const [sumRes, agingRes, periodRes] = await Promise.all([
       client.get('/debts/summary'),
-      client.get('/debts/payments'),
       client.get('/debts/aging'),
       client.get('/debts/periods'),
     ]);
     setSummary(sumRes.data);
-    setPayments(payRes.data);
     setAging(agingRes.data);
     setPeriods(periodRes.data);
   };
 
-  useEffect(() => { loadData(); }, []);
+  const loadData = async () => {
+    await Promise.all([loadSummaryData(), loadPayments()]);
+  };
+
+  useEffect(() => { loadSummaryData(); }, []);
+  useEffect(() => { loadPayments(); }, [payPage, payPageSize, payAppliedSearch]);
 
   const openPayModal = (targetType, partner) => {
     setPayModal({ open: true, targetType, partner });
@@ -180,32 +196,43 @@ export default function DebtsPage() {
             key: 'payments',
             label: 'Phiếu thu / Chi & Phân bổ',
             children: (
-              <Table
-                dataSource={payments}
-                rowKey="id"
-                columns={[
-                  { title: 'Mã phiếu', dataIndex: 'code', width: 170 },
-                  { title: 'Ngày', dataIndex: 'paymentDate', render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
-                  {
-                    title: 'Loại',
-                    dataIndex: 'targetType',
-                    render: (t) => <Tag color={t === 'Customer' ? 'green' : 'blue'}>{t === 'Customer' ? 'Thu KH' : 'Trả NCC'}</Tag>,
-                  },
-                  { title: 'Đối tác', dataIndex: 'partnerName' },
-                  { title: 'Số tiền', dataIndex: 'amount', align: 'right', render: formatCurrency },
-                  {
-                    title: 'Phân bổ hóa đơn (FIFO)',
-                    render: (_, r) => (
-                      <Space size={4} wrap>
-                        {r.allocations?.map((a, i) => (
-                          <Tag key={i} color="geekblue">{a.invoiceCode}: {formatCurrency(a.amount)}</Tag>
-                        ))}
-                      </Space>
-                    ),
-                  },
-                  { title: 'Ghi chú', dataIndex: 'note' },
-                ]}
-              />
+              <>
+                <Input.Search
+                  placeholder="Tìm mã phiếu, đối tác, ghi chú..."
+                  value={paySearch}
+                  onChange={(e) => { setPaySearch(e.target.value); if (!e.target.value) { setPayPage(1); setPayAppliedSearch(''); } }}
+                  onSearch={(v) => { setPayPage(1); setPayAppliedSearch(v.trim()); }}
+                  style={{ width: 260, marginBottom: 12 }}
+                  allowClear
+                />
+                <Table
+                  dataSource={payments}
+                  rowKey="id"
+                  pagination={buildTablePagination(payPage, payPageSize, payTotal, (p, ps) => { setPayPage(p); setPayPageSize(ps); })}
+                  columns={[
+                    { title: 'Mã phiếu', dataIndex: 'code', width: 170 },
+                    { title: 'Ngày', dataIndex: 'paymentDate', render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
+                    {
+                      title: 'Loại',
+                      dataIndex: 'targetType',
+                      render: (t) => <Tag color={t === 'Customer' ? 'green' : 'blue'}>{t === 'Customer' ? 'Thu KH' : 'Trả NCC'}</Tag>,
+                    },
+                    { title: 'Đối tác', dataIndex: 'partnerName' },
+                    { title: 'Số tiền', dataIndex: 'amount', align: 'right', render: formatCurrency },
+                    {
+                      title: 'Phân bổ hóa đơn (FIFO)',
+                      render: (_, r) => (
+                        <Space size={4} wrap>
+                          {r.allocations?.map((a, i) => (
+                            <Tag key={i} color="geekblue">{a.invoiceCode}: {formatCurrency(a.amount)}</Tag>
+                          ))}
+                        </Space>
+                      ),
+                    },
+                    { title: 'Ghi chú', dataIndex: 'note' },
+                  ]}
+                />
+              </>
             ),
           },
           {
@@ -328,7 +355,8 @@ export default function DebtsPage() {
                 { title: 'Ngày', dataIndex: 'date', render: (v) => dayjs(v).format('DD/MM/YYYY') },
                 { title: 'Tổng tiền', dataIndex: 'totalAmount', align: 'right', render: formatCurrency },
                 { title: 'Đã trả', dataIndex: 'paidAmount', align: 'right', render: formatCurrency },
-                { title: 'Hoàn trả', dataIndex: 'returnedAmount', align: 'right', render: formatCurrency },
+                { title: 'Trả hàng', dataIndex: 'returnedAmount', align: 'right', render: formatCurrency },
+                { title: 'Hoàn tiền', dataIndex: 'refundedAmount', align: 'right', render: formatCurrency },
                 {
                   title: 'Còn nợ',
                   dataIndex: 'remainingDebt',
@@ -337,6 +365,25 @@ export default function DebtsPage() {
                 },
               ]}
             />
+            {ledgerDrawer.data.refunds?.length > 0 && (
+              <>
+                <Divider orientation="left">Phiếu hoàn tiền trả hàng</Divider>
+                <Table
+                  dataSource={ledgerDrawer.data.refunds}
+                  rowKey="id"
+                  size="small"
+                  pagination={false}
+                  columns={[
+                    { title: 'Mã hoàn tiền', dataIndex: 'code' },
+                    { title: 'Phiếu trả', dataIndex: 'stockReturnCode' },
+                    { title: 'Ngày hoàn', dataIndex: 'refundDate', render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
+                    { title: 'Số tiền', dataIndex: 'amount', align: 'right', render: formatCurrency },
+                    { title: 'Phương thức', dataIndex: 'paymentMethod' },
+                    { title: 'Ghi chú', dataIndex: 'note' },
+                  ]}
+                />
+              </>
+            )}
           </>
         )}
       </Drawer>

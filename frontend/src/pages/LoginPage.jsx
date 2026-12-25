@@ -16,8 +16,12 @@ export default function LoginPage() {
     setLoading(true);
     setError('');
     try {
-      await login(values.username, values.password);
-      navigate('/');
+      const loggedInUser = await login(values.username, values.password);
+      if (loggedInUser?.mustChangePassword) {
+        navigate('/change-password', { replace: true });
+      } else {
+        navigate('/', { replace: true });
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'Đăng nhập thất bại.');
     } finally {

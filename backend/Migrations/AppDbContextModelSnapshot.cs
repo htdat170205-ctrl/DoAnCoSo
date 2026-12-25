@@ -231,6 +231,9 @@ namespace WarehouseDebt.Api.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<int?>("ReturnRefundId")
+                        .HasColumnType("int");
+
                     b.Property<int?>("StockInId")
                         .HasColumnType("int");
 
@@ -591,6 +594,81 @@ namespace WarehouseDebt.Api.Migrations
                     b.ToTable("PurchaseOrderLines");
                 });
 
+            modelBuilder.Entity("WarehouseDebt.Api.Models.ReturnRefund", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("RefundDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("StockInId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("StockOutId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("StockReturnId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SupplierId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TargetType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("StockInId");
+
+                    b.HasIndex("StockOutId");
+
+                    b.HasIndex("StockReturnId")
+                        .IsUnique();
+
+                    b.HasIndex("SupplierId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ReturnRefunds");
+                });
+
             modelBuilder.Entity("WarehouseDebt.Api.Models.StockAdjustment", b =>
                 {
                     b.Property<int>("Id")
@@ -758,6 +836,10 @@ namespace WarehouseDebt.Api.Migrations
                     b.Property<int?>("PurchaseOrderId")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("RefundedAmount")
+                        .IsConcurrencyToken()
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<decimal>("ReturnedAmount")
                         .IsConcurrencyToken()
                         .HasColumnType("decimal(18,2)");
@@ -874,6 +956,10 @@ namespace WarehouseDebt.Api.Migrations
                         .HasColumnType("nvarchar(500)");
 
                     b.Property<decimal>("PaidAmount")
+                        .IsConcurrencyToken()
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("RefundedAmount")
                         .IsConcurrencyToken()
                         .HasColumnType("decimal(18,2)");
 
@@ -1058,9 +1144,21 @@ namespace WarehouseDebt.Api.Migrations
                     b.Property<int?>("CustomerId")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("DebtReductionAmount")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal>("RefundAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("RefundStatus")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<DateTime>("ReturnDate")
                         .HasColumnType("datetime2");
@@ -1320,12 +1418,21 @@ namespace WarehouseDebt.Api.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
 
+                    b.Property<int>("FailedLoginAttempts")
+                        .HasColumnType("int");
+
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
 
                     b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("LockoutEndUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("MustChangePassword")
                         .HasColumnType("bit");
 
                     b.Property<string>("PasswordHash")
@@ -1336,6 +1443,11 @@ namespace WarehouseDebt.Api.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
 
                     b.Property<string>("Username")
                         .IsRequired()
@@ -1651,6 +1763,53 @@ namespace WarehouseDebt.Api.Migrations
                     b.Navigation("PurchaseOrder");
 
                     b.Navigation("Unit");
+                });
+
+            modelBuilder.Entity("WarehouseDebt.Api.Models.ReturnRefund", b =>
+                {
+                    b.HasOne("WarehouseDebt.Api.Models.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("WarehouseDebt.Api.Models.StockIn", "StockIn")
+                        .WithMany()
+                        .HasForeignKey("StockInId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("WarehouseDebt.Api.Models.StockOut", "StockOut")
+                        .WithMany()
+                        .HasForeignKey("StockOutId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("WarehouseDebt.Api.Models.StockReturn", "StockReturn")
+                        .WithOne("Refund")
+                        .HasForeignKey("WarehouseDebt.Api.Models.ReturnRefund", "StockReturnId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("WarehouseDebt.Api.Models.Supplier", "Supplier")
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("WarehouseDebt.Api.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("StockIn");
+
+                    b.Navigation("StockOut");
+
+                    b.Navigation("StockReturn");
+
+                    b.Navigation("Supplier");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.StockAdjustment", b =>
@@ -2085,6 +2244,8 @@ namespace WarehouseDebt.Api.Migrations
             modelBuilder.Entity("WarehouseDebt.Api.Models.StockReturn", b =>
                 {
                     b.Navigation("Details");
+
+                    b.Navigation("Refund");
                 });
 
             modelBuilder.Entity("WarehouseDebt.Api.Models.StockTransfer", b =>

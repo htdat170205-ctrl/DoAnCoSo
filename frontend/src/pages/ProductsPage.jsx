@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Table, Button, Space, Modal, Form, Input, InputNumber, Select, Tag, Switch, message, Popconfirm, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import client, { formatCurrency } from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const { Title } = Typography;
@@ -11,38 +11,55 @@ export default function ProductsPage() {
   const { hasRole } = useAuth();
   const canEdit = hasRole('Admin', 'Warehouse');
   const [products, setProducts] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [categories, setCategories] = useState([]);
   const [units, setUnits] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [warehouseId, setWarehouseId] = useState(null);
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form] = Form.useForm();
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const [pRes, cRes, uRes, wRes] = await Promise.all([
-        client.get('/products', { params: { warehouseId, search: search || undefined, lowStockOnly } }),
-        client.get('/categories'),
-        client.get('/units'),
-        client.get('/warehouses'),
-      ]);
-      setProducts(pRes.data);
+  useEffect(() => {
+    Promise.all([
+      client.get('/categories/options'),
+      client.get('/units/options'),
+      client.get('/warehouses/options'),
+    ]).then(([cRes, uRes, wRes]) => {
       setCategories(cRes.data);
       setUnits(uRes.data);
       setWarehouses(wRes.data);
+    });
+  }, []);
+
+  const loadData = async (targetPage = page, targetPageSize = pageSize, targetSearch = appliedSearch) => {
+    setLoading(true);
+    try {
+      const { data } = await client.get('/products', {
+        params: {
+          warehouseId: warehouseId || undefined,
+          search: targetSearch || undefined,
+          lowStockOnly,
+          page: targetPage,
+          pageSize: targetPageSize,
+        },
+      });
+      setProducts(data.items);
+      setTotalCount(data.totalCount);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
-  }, [warehouseId, lowStockOnly]);
+    loadData(page, pageSize, appliedSearch);
+  }, [warehouseId, lowStockOnly, page, pageSize, appliedSearch]);
 
   const openModal = (record = null) => {
     setEditing(record);
@@ -81,12 +98,34 @@ export default function ProductsPage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Danh mục Sản phẩm & Tồn kho theo Lô</Title>
         <Space wrap>
-          <Input.Search placeholder="Tìm SKU hoặc tên..." value={search} onChange={(e) => setSearch(e.target.value)} onSearch={loadData} style={{ width: 220 }} allowClear />
-          <Select placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={setWarehouseId}
-            options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
+          <Input.Search
+            placeholder="Tìm SKU hoặc tên..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              if (!e.target.value) {
+                setPage(1);
+                setAppliedSearch('');
+              }
+            }}
+            onSearch={(val) => {
+              setPage(1);
+              setAppliedSearch(val.trim());
+            }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          <Select
+            placeholder="Tất cả kho"
+            allowClear
+            style={{ width: 180 }}
+            value={warehouseId}
+            onChange={(v) => { setPage(1); setWarehouseId(v); }}
+            options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
+          />
           <Space>
             <span>Dưới mức tối thiểu:</span>
-            <Switch checked={lowStockOnly} onChange={setLowStockOnly} />
+            <Switch checked={lowStockOnly} onChange={(v) => { setPage(1); setLowStockOnly(v); }} />
           </Space>
           {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={() => openModal()}>Thêm sản phẩm</Button>}
         </Space>
@@ -96,6 +135,7 @@ export default function ProductsPage() {
         dataSource={products}
         rowKey="id"
         loading={loading}
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         expandable={{
           expandedRowRender: (r) => (
             <Table

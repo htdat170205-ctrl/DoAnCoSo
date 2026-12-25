@@ -15,9 +15,31 @@ public class UnitsController : ControllerBase
     private readonly AppDbContext _db;
     public UnitsController(AppDbContext db) => _db = db;
 
+    [HttpGet("options")]
+    public async Task<IActionResult> GetOptions() =>
+        Ok(await _db.Units.OrderBy(u => u.Name).ThenBy(u => u.Id).Select(u => new { u.Id, u.Name, u.Symbol }).ToListAsync());
+
     [HttpGet]
-    public async Task<IActionResult> GetAll() =>
-        Ok(await _db.Units.OrderBy(u => u.Name).ToListAsync());
+    public async Task<IActionResult> GetAll([FromQuery] string? search, [FromQuery] int? page = null, [FromQuery] int? pageSize = null)
+    {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
+        var query = _db.Units.AsQueryable();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(u => u.Name.ToLower().Contains(term) || (u.Symbol != null && u.Symbol.ToLower().Contains(term)));
+        }
+
+        var totalCount = await query.CountAsync();
+        var items = await query
+            .OrderBy(u => u.Name)
+            .ThenBy(u => u.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
+            .ToListAsync();
+
+        return Ok(new PagedResult<Unit>(items, totalCount, pNum, pSize));
+    }
 
     [HttpPost]
     [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Warehouse}")]

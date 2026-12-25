@@ -1,36 +1,60 @@
 import { useEffect, useState } from 'react';
-import { Table, Select, Space, Tag, Typography } from 'antd';
+import { Input, Table, Select, Space, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
-import client from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 
 const { Title } = Typography;
 
 export default function StockCardPage() {
   const [entries, setEntries] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [warehouses, setWarehouses] = useState([]);
   const [products, setProducts] = useState([]);
   const [warehouseId, setWarehouseId] = useState(null);
   const [productId, setProductId] = useState(null);
 
   useEffect(() => {
-    Promise.all([client.get('/warehouses'), client.get('/products')]).then(([w, p]) => {
+    Promise.all([client.get('/warehouses/options'), client.get('/products/options')]).then(([w, p]) => {
       setWarehouses(w.data);
       setProducts(p.data);
     });
   }, []);
 
   useEffect(() => {
-    client.get('/stockcard', { params: { warehouseId, productId } }).then((res) => setEntries(res.data));
-  }, [warehouseId, productId]);
+    client.get('/stockcard', {
+      params: {
+        warehouseId: warehouseId || undefined,
+        productId: productId || undefined,
+        search: appliedSearch || undefined,
+        page,
+        pageSize,
+      },
+    }).then((res) => {
+      setEntries(res.data.items);
+      setTotalCount(res.data.totalCount);
+    });
+  }, [warehouseId, productId, appliedSearch, page, pageSize]);
 
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Thẻ kho (Lịch sử biến động theo Lô)</Title>
-        <Space>
-          <Select placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={setWarehouseId}
+        <Space wrap>
+          <Input.Search
+            placeholder="Tìm chứng từ, mã lô, SP..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+            onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+            style={{ width: 220 }}
+            allowClear
+          />
+          <Select placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={(v) => { setPage(1); setWarehouseId(v); }}
             options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
-          <Select placeholder="Tất cả sản phẩm" allowClear style={{ width: 280 }} value={productId} onChange={setProductId}
+          <Select placeholder="Tất cả sản phẩm" allowClear style={{ width: 280 }} value={productId} onChange={(v) => { setPage(1); setProductId(v); }}
             options={products.map((p) => ({ value: p.id, label: `${p.sku} - ${p.name}` }))} />
         </Space>
       </div>
@@ -38,6 +62,7 @@ export default function StockCardPage() {
       <Table
         dataSource={entries}
         rowKey="id"
+        pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })}
         columns={[
           { title: 'Thời gian', dataIndex: 'createdAt', width: 145, render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
           { title: 'Kho', dataIndex: 'warehouseName', width: 120 },

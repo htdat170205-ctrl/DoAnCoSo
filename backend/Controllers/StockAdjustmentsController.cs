@@ -23,8 +23,13 @@ public class StockAdjustmentsController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] int? warehouseId)
+    public async Task<IActionResult> GetAll(
+        [FromQuery] int? warehouseId = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null)
     {
+        var (pNum, pSize) = PaginationHelper.Normalize(page, pageSize);
         var query = _db.StockAdjustments
             .Include(a => a.Warehouse)
             .Include(a => a.User)
@@ -32,8 +37,21 @@ public class StockAdjustmentsController : ControllerBase
             .AsQueryable();
 
         if (warehouseId.HasValue) query = query.Where(a => a.WarehouseId == warehouseId.Value);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLower();
+            query = query.Where(a =>
+                a.Code.ToLower().Contains(term) ||
+                a.Warehouse.Name.ToLower().Contains(term) ||
+                (a.Reason != null && a.Reason.ToLower().Contains(term)));
+        }
 
-        var list = await query.OrderByDescending(a => a.AdjustmentDate).ThenByDescending(a => a.Id)
+        var totalCount = await query.CountAsync();
+        var list = await query
+            .OrderByDescending(a => a.AdjustmentDate)
+            .ThenByDescending(a => a.Id)
+            .Skip((pNum - 1) * pSize)
+            .Take(pSize)
             .Select(a => new
             {
                 a.Id,
@@ -58,7 +76,7 @@ public class StockAdjustmentsController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(list);
+        return Ok(new PagedResult<object>(list.Cast<object>().ToList(), totalCount, pNum, pSize));
     }
 
     [HttpPost]

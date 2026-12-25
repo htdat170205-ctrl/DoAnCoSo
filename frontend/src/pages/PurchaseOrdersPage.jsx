@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, message } from 'antd';
-import client, { formatCurrency } from '../api/client';
+import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 export default function PurchaseOrdersPage() {
   const { hasRole } = useAuth();
   const [orders, setOrders] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [products, setProducts] = useState([]);
   const [units, setUnits] = useState([]);
   const [conversions, setConversions] = useState([]);
@@ -15,13 +20,37 @@ export default function PurchaseOrdersPage() {
   const [form] = Form.useForm();
   const [conversionForm] = Form.useForm();
   const lines = Form.useWatch('lines', form) || [];
-  const load = async () => {
+
+  const loadOptions = async () => {
     try {
-      const [o, p, u, c, s, w] = await Promise.all(['/purchaseorders', '/products', '/units', '/purchaseorders/conversions', '/suppliers', '/warehouses'].map(url => client.get(url)));
-      setOrders(o.data); setProducts(p.data); setUnits(u.data); setConversions(c.data); setSuppliers(s.data); setWarehouses(w.data);
+      const [p, u, c, s, w] = await Promise.all([
+        client.get('/products/options'),
+        client.get('/units/options'),
+        client.get('/purchaseorders/conversions'),
+        client.get('/suppliers/options'),
+        client.get('/warehouses/options'),
+      ]);
+      setProducts(p.data); setUnits(u.data); setConversions(c.data); setSuppliers(s.data); setWarehouses(w.data);
+    } catch { message.error('Không tải được danh mục cho đơn mua hàng.'); }
+  };
+
+  const loadOrders = async () => {
+    try {
+      const { data } = await client.get('/purchaseorders', {
+        params: { search: appliedSearch || undefined, page, pageSize },
+      });
+      setOrders(data.items);
+      setTotalCount(data.totalCount);
     } catch { message.error('Không tải được dữ liệu đơn mua hàng.'); }
   };
-  useEffect(() => { load(); }, []);
+
+  const load = async () => {
+    await Promise.all([loadOrders(), loadOptions()]);
+  };
+
+  useEffect(() => { loadOptions(); }, []);
+  useEffect(() => { loadOrders(); }, [page, pageSize, appliedSearch]);
+
   const unitOptions = (id) => {
     const p = products.find(x => x.id === id);
     if (!p) return [];
@@ -45,12 +74,20 @@ export default function PurchaseOrdersPage() {
   return <div>
     <Space style={{ marginBottom: 16 }} wrap>
       <h2 style={{ margin: 0 }}>Đơn mua hàng</h2>
+      <Input.Search
+        placeholder="Tìm mã đơn, NCC, kho..."
+        value={search}
+        onChange={(e) => { setSearch(e.target.value); if (!e.target.value) { setPage(1); setAppliedSearch(''); } }}
+        onSearch={(v) => { setPage(1); setAppliedSearch(v.trim()); }}
+        style={{ width: 220 }}
+        allowClear
+      />
       {hasRole('Admin', 'Warehouse') && <>
         <Button type="primary" onClick={() => setModal('order')}>Tạo đơn mua hàng</Button>
         <Button onClick={() => setModal('conversion')}>Quy đổi đơn vị</Button>
       </>}
     </Space>
-    <Table rowKey="id" dataSource={orders} expandable={{ expandedRowRender: o => <Table rowKey={l => l.productId} pagination={false} dataSource={o.lines} columns={[
+    <Table rowKey="id" dataSource={orders} pagination={buildTablePagination(page, pageSize, totalCount, (p, ps) => { setPage(p); setPageSize(ps); })} expandable={{ expandedRowRender: o => <Table rowKey={l => l.productId} pagination={false} dataSource={o.lines} columns={[
       { title: 'Sản phẩm', dataIndex: 'productName' }, { title: 'Đơn vị', dataIndex: 'unitName' },
       { title: 'SL đặt', dataIndex: 'quantity' }, { title: 'Hệ số', dataIndex: 'factor' },
       { title: 'SL cơ sở', render: (_, l) => l.quantity * l.factor },

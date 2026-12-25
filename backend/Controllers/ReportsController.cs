@@ -64,9 +64,9 @@ public class ReportsController : ControllerBase
             .ToList();
 
         var overdueReceivableCount = await _db.StockOuts
-            .CountAsync(s => s.Status == Models.VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0);
+            .CountAsync(s => s.Status == Models.VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0);
         var overduePayableCount = await _db.StockIns
-            .CountAsync(s => s.Status == Models.VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0);
+            .CountAsync(s => s.Status == Models.VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0);
 
         var recentOuts = await _db.StockOuts.Where(s => s.Status == Models.VoucherStatus.Confirmed && s.ExportDate >= sixMonthsAgo).ToListAsync();
         var recentIns = await _db.StockIns.Where(s => s.Status == Models.VoucherStatus.Confirmed && s.ImportDate >= sixMonthsAgo).ToListAsync();
