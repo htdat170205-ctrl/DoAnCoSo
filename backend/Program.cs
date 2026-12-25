@@ -112,6 +112,7 @@ app.UseExceptionHandler(errorApp =>
     });
 });
 app.UseAuthentication();
+app.UseMiddleware<MustChangePasswordMiddleware>();
 app.UseAuthorization();
 app.MapControllers();
 

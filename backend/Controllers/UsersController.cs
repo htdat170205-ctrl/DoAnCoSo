@@ -25,7 +25,7 @@ public class UsersController : ControllerBase
     {
         var users = await _db.Users
             .OrderBy(u => u.Id)
-            .Select(u => new UserDto(u.Id, u.Username, u.FullName, u.Email, u.Role, u.IsActive, u.CreatedAt))
+            .Select(u => new UserDto(u.Id, u.Username, u.FullName, u.Email, u.Role, u.IsActive, u.CreatedAt, u.MustChangePassword))
             .ToListAsync();
         return Ok(users);
     }
@@ -33,6 +33,9 @@ public class UsersController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<UserDto>> Create([FromBody] CreateUserRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
+            return BadRequest(new { message = "Mật khẩu phải có ít nhất 6 ký tự." });
+
         if (await _db.Users.AnyAsync(u => u.Username == request.Username))
             return BadRequest(new { message = "Tên đăng nhập đã tồn tại." });
 
@@ -65,7 +68,7 @@ public class UsersController : ControllerBase
             await _db.SaveChangesAsync();
         }
 
-        return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt));
+        return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt, user.MustChangePassword));
     }
 
     [HttpPut("{id:int}")]
@@ -97,7 +100,37 @@ public class UsersController : ControllerBase
 
         await _db.SaveChangesAsync();
 
-        return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt));
+        return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt, user.MustChangePassword));
+    }
+
+    [HttpPost("{id:int}/reset-password")]
+    [Authorize(Roles = UserRoles.Admin)]
+    public async Task<IActionResult> ResetPassword(int id, [FromBody] ResetPasswordRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.TemporaryPassword) || request.TemporaryPassword.Length < 6)
+            return BadRequest(new { message = "Mật khẩu tạm phải có ít nhất 6 ký tự." });
+
+        var user = await _db.Users.FindAsync(id);
+        if (user == null) return NotFound(new { message = "Tài khoản không tồn tại." });
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.TemporaryPassword);
+        user.MustChangePassword = true;
+
+        if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
+        {
+            _db.AuditLogs.Add(new AuditLog
+            {
+                UserId = actorId,
+                Action = "RESET_PASSWORD",
+                EntityType = "User",
+                EntityId = user.Id.ToString(),
+                Details = $"Đặt lại mật khẩu tạm cho tài khoản {user.Username}",
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+            });
+        }
+
+        await _db.SaveChangesAsync();
+        return Ok(new { message = $"Đã đặt lại mật khẩu tạm cho tài khoản {user.Username}. Người dùng phải đổi mật khẩu ở lần đăng nhập kế tiếp." });
     }
 
     [HttpGet("audit-logs")]

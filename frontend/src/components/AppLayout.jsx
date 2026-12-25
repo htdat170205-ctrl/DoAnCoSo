@@ -28,7 +28,7 @@ const roleLabels = {
 };
 
 export default function AppLayout() {
-  const { user, logout, hasRole } = useAuth();
+  const { user, logout, updateAuth, hasRole } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -87,7 +87,10 @@ export default function AppLayout() {
 
   const handleChangePassword = async (values) => {
     try {
-      await client.post('/auth/change-password', values);
+      const { data } = await client.post('/auth/change-password', values);
+      if (data?.token && data?.user) {
+        updateAuth(data.token, data.user);
+      }
       message.success('Đổi mật khẩu thành công!');
       setPwdModalOpen(false);
       form.resetFields();

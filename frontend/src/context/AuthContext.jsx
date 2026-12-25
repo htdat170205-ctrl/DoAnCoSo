@@ -17,6 +17,16 @@ export function AuthProvider({ children }) {
     return data.user;
   };
 
+  const updateAuth = (token, updatedUser) => {
+    if (token) {
+      localStorage.setItem('token', token);
+    }
+    if (updatedUser) {
+      localStorage.setItem('user', JSON.stringify(updatedUser));
+      setUser(updatedUser);
+    }
+  };
+
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -26,7 +36,7 @@ export function AuthProvider({ children }) {
   const hasRole = (...roles) => user && roles.includes(user.role);
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, hasRole }}>
+    <AuthContext.Provider value={{ user, login, logout, updateAuth, hasRole }}>
       {children}
     </AuthContext.Provider>
   );

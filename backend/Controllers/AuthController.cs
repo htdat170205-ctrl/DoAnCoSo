@@ -31,7 +31,7 @@ public class AuthController : ControllerBase
         }
 
         var token = _jwt.GenerateToken(user);
-        return Ok(new LoginResponse(token, new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt)));
+        return Ok(new LoginResponse(token, ToDto(user)));
     }
 
     [Authorize]
@@ -41,13 +41,18 @@ public class AuthController : ControllerBase
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var user = await _db.Users.FindAsync(userId);
         if (user == null) return NotFound();
-        return Ok(new UserDto(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt));
+        return Ok(ToDto(user));
     }
 
     [Authorize]
     [HttpPost("change-password")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 6)
+        {
+            return BadRequest(new { message = "Mật khẩu mới phải có ít nhất 6 ký tự." });
+        }
+
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var user = await _db.Users.FindAsync(userId);
         if (user == null) return NotFound();
@@ -57,8 +62,28 @@ public class AuthController : ControllerBase
             return BadRequest(new { message = "Mật khẩu hiện tại không chính xác." });
         }
 
+        if (user.MustChangePassword && BCrypt.Net.BCrypt.Verify(request.NewPassword, user.PasswordHash))
+        {
+            return BadRequest(new { message = "Mật khẩu mới phải khác mật khẩu tạm hiện tại." });
+        }
+
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        user.MustChangePassword = false;
+        _db.AuditLogs.Add(new Models.AuditLog
+        {
+            UserId = user.Id,
+            Action = "CHANGE_PASSWORD",
+            EntityType = "User",
+            EntityId = user.Id.ToString(),
+            Details = $"Tài khoản {user.Username} đổi mật khẩu",
+            IpAddress = HttpContext?.Connection?.RemoteIpAddress?.ToString()
+        });
         await _db.SaveChangesAsync();
-        return Ok(new { message = "Đổi mật khẩu thành công." });
+
+        var token = _jwt.GenerateToken(user);
+        return Ok(new { message = "Đổi mật khẩu thành công.", token, user = ToDto(user) });
     }
+
+    private static UserDto ToDto(Models.User user) =>
+        new(user.Id, user.Username, user.FullName, user.Email, user.Role, user.IsActive, user.CreatedAt, user.MustChangePassword);
 }

@@ -6,7 +6,7 @@ public record LoginRequest([Required] string Username, [Required] string Passwor
 
 public record LoginResponse(string Token, UserDto User);
 
-public record UserDto(int Id, string Username, string FullName, string? Email, string Role, bool IsActive, DateTime CreatedAt);
+public record UserDto(int Id, string Username, string FullName, string? Email, string Role, bool IsActive, DateTime CreatedAt, bool MustChangePassword = false);
 
 public record CreateUserRequest(
     [Required, MaxLength(50)] string Username,
@@ -26,4 +26,8 @@ public record UpdateUserRequest(
 public record ChangePasswordRequest(
     [Required] string CurrentPassword,
     [Required, MinLength(6)] string NewPassword
+);
+
+public record ResetPasswordRequest(
+    [Required, MinLength(6)] string TemporaryPassword
 );

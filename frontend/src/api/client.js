@@ -21,6 +21,22 @@ client.interceptors.response.use(
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       window.location.href = '/login';
+    } else if (
+      err.response?.status === 403 &&
+      err.response?.data?.code === 'MUST_CHANGE_PASSWORD' &&
+      !window.location.pathname.includes('/change-password') &&
+      !window.location.pathname.includes('/login')
+    ) {
+      try {
+        const saved = localStorage.getItem('user');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          localStorage.setItem('user', JSON.stringify({ ...parsed, mustChangePassword: true }));
+        }
+      } catch {
+        // ignore storage parse error
+      }
+      window.location.href = '/change-password';
     }
     return Promise.reject(err);
   }
