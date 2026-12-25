@@ -355,7 +355,8 @@ export default function DebtsPage() {
                 { title: 'Ngày', dataIndex: 'date', render: (v) => dayjs(v).format('DD/MM/YYYY') },
                 { title: 'Tổng tiền', dataIndex: 'totalAmount', align: 'right', render: formatCurrency },
                 { title: 'Đã trả', dataIndex: 'paidAmount', align: 'right', render: formatCurrency },
-                { title: 'Hoàn trả', dataIndex: 'returnedAmount', align: 'right', render: formatCurrency },
+                { title: 'Trả hàng', dataIndex: 'returnedAmount', align: 'right', render: formatCurrency },
+                { title: 'Hoàn tiền', dataIndex: 'refundedAmount', align: 'right', render: formatCurrency },
                 {
                   title: 'Còn nợ',
                   dataIndex: 'remainingDebt',
@@ -364,6 +365,25 @@ export default function DebtsPage() {
                 },
               ]}
             />
+            {ledgerDrawer.data.refunds?.length > 0 && (
+              <>
+                <Divider orientation="left">Phiếu hoàn tiền trả hàng</Divider>
+                <Table
+                  dataSource={ledgerDrawer.data.refunds}
+                  rowKey="id"
+                  size="small"
+                  pagination={false}
+                  columns={[
+                    { title: 'Mã hoàn tiền', dataIndex: 'code' },
+                    { title: 'Phiếu trả', dataIndex: 'stockReturnCode' },
+                    { title: 'Ngày hoàn', dataIndex: 'refundDate', render: (v) => dayjs(v).format('DD/MM/YYYY HH:mm') },
+                    { title: 'Số tiền', dataIndex: 'amount', align: 'right', render: formatCurrency },
+                    { title: 'Phương thức', dataIndex: 'paymentMethod' },
+                    { title: 'Ghi chú', dataIndex: 'note' },
+                  ]}
+                />
+              </>
+            )}
           </>
         )}
       </Drawer>

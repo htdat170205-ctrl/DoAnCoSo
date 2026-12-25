@@ -55,7 +55,7 @@ export default function App() {
             <Route path="stock-in" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockInPage /></ProtectedRoute>} />
             <Route path="stock-out" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockOutPage /></ProtectedRoute>} />
             <Route path="stock-transfers" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockTransfersPage /></ProtectedRoute>} />
-            <Route path="stock-returns" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockReturnsPage /></ProtectedRoute>} />
+            <Route path="stock-returns" element={<ProtectedRoute roles={['Admin', 'Warehouse', 'Accountant']}><StockReturnsPage /></ProtectedRoute>} />
             <Route path="stock-reservations" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockReservationsPage /></ProtectedRoute>} />
             <Route path="stock-adjustments" element={<ProtectedRoute roles={['Admin', 'Warehouse']}><StockAdjustmentPage /></ProtectedRoute>} />
             <Route path="stock-card" element={<StockCardPage />} />

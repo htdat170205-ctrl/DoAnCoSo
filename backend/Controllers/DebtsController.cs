@@ -29,12 +29,12 @@ public class DebtsController : ControllerBase
 
         var customers = await _db.Customers.ToListAsync();
         var overdueStockOuts = await _db.StockOuts
-            .Where(s => s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0)
+            .Where(s => s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0)
             .ToListAsync();
 
         var suppliers = await _db.Suppliers.ToListAsync();
         var overdueStockIns = await _db.StockIns
-            .Where(s => s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0)
+            .Where(s => s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < now && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0)
             .ToListAsync();
 
         var receivables = customers.Select(c =>
@@ -49,7 +49,7 @@ public class DebtsController : ControllerBase
                 c.DebtLimit,
                 c.CurrentDebt,
                 OverdueCount = overdue.Count,
-                OverdueAmount = overdue.Sum(s => Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount))
+                OverdueAmount = overdue.Sum(s => Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount))
             };
         });
 
@@ -65,7 +65,7 @@ public class DebtsController : ControllerBase
                 s.DebtLimit,
                 s.CurrentDebt,
                 OverdueCount = overdue.Count,
-                OverdueAmount = overdue.Sum(i => Math.Max(0, i.TotalAmount - i.PaidAmount - i.ReturnedAmount))
+                OverdueAmount = overdue.Sum(i => Math.Max(0, i.TotalAmount - i.PaidAmount - i.ReturnedAmount + i.RefundedAmount))
             };
         });
 
@@ -80,7 +80,7 @@ public class DebtsController : ControllerBase
 
         var today = DateTime.UtcNow.Date;
         var receivables = targetType == PaymentTargetTypes.Supplier ? [] : await _db.StockOuts
-            .Where(x => x.Status == VoucherStatus.Confirmed && (x.TotalAmount - x.PaidAmount - x.ReturnedAmount) > 0)
+            .Where(x => x.Status == VoucherStatus.Confirmed && (x.TotalAmount - x.PaidAmount - x.ReturnedAmount + x.RefundedAmount) > 0)
             .Select(x => new
             {
                 TargetType = PaymentTargetTypes.Customer,
@@ -88,12 +88,12 @@ public class DebtsController : ControllerBase
                 PartnerName = x.Customer.Name,
                 x.Code,
                 x.DueDate,
-                Balance = x.TotalAmount - x.PaidAmount - x.ReturnedAmount
+                Balance = x.TotalAmount - x.PaidAmount - x.ReturnedAmount + x.RefundedAmount
             })
             .ToListAsync();
 
         var payables = targetType == PaymentTargetTypes.Customer ? [] : await _db.StockIns
-            .Where(x => x.Status == VoucherStatus.Confirmed && (x.TotalAmount - x.PaidAmount - x.ReturnedAmount) > 0)
+            .Where(x => x.Status == VoucherStatus.Confirmed && (x.TotalAmount - x.PaidAmount - x.ReturnedAmount + x.RefundedAmount) > 0)
             .Select(x => new
             {
                 TargetType = PaymentTargetTypes.Supplier,
@@ -101,7 +101,7 @@ public class DebtsController : ControllerBase
                 PartnerName = x.Supplier.Name,
                 x.Code,
                 x.DueDate,
-                Balance = x.TotalAmount - x.PaidAmount - x.ReturnedAmount
+                Balance = x.TotalAmount - x.PaidAmount - x.ReturnedAmount + x.RefundedAmount
             })
             .ToListAsync();
 
@@ -157,9 +157,10 @@ public class DebtsController : ControllerBase
                     s.TotalAmount,
                     s.PaidAmount,
                     s.ReturnedAmount,
-                    RemainingDebt = Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount),
+                    s.RefundedAmount,
+                    RemainingDebt = Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount),
                     s.DueDate,
-                    IsOverdue = s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0
+                    IsOverdue = s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0
                 })
                 .ToListAsync();
 
@@ -184,6 +185,22 @@ public class DebtsController : ControllerBase
                 })
                 .ToListAsync();
 
+            var refunds = await _db.ReturnRefunds
+                .Include(r => r.StockReturn)
+                .Where(r => r.CustomerId == targetId)
+                .OrderByDescending(r => r.RefundDate)
+                .Select(r => new
+                {
+                    r.Id,
+                    r.Code,
+                    StockReturnCode = r.StockReturn.Code,
+                    r.Amount,
+                    r.RefundDate,
+                    r.PaymentMethod,
+                    r.Note
+                })
+                .ToListAsync();
+
             var ledgerEntries = await _db.DebtLedgerEntries
                 .Include(e => e.CreatedByUser)
                 .Where(e => e.TargetType == PaymentTargetTypes.Customer && e.CustomerId == targetId)
@@ -202,7 +219,7 @@ public class DebtsController : ControllerBase
                 })
                 .ToListAsync();
 
-            return Ok(new { partner = customer, invoices, payments, ledgerEntries });
+            return Ok(new { partner = customer, invoices, payments, refunds, ledgerEntries });
         }
         else if (targetType == PaymentTargetTypes.Supplier)
         {
@@ -220,9 +237,10 @@ public class DebtsController : ControllerBase
                     s.TotalAmount,
                     s.PaidAmount,
                     s.ReturnedAmount,
-                    RemainingDebt = Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount),
+                    s.RefundedAmount,
+                    RemainingDebt = Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount),
                     s.DueDate,
-                    IsOverdue = s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0
+                    IsOverdue = s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0
                 })
                 .ToListAsync();
 
@@ -247,6 +265,22 @@ public class DebtsController : ControllerBase
                 })
                 .ToListAsync();
 
+            var refunds = await _db.ReturnRefunds
+                .Include(r => r.StockReturn)
+                .Where(r => r.SupplierId == targetId)
+                .OrderByDescending(r => r.RefundDate)
+                .Select(r => new
+                {
+                    r.Id,
+                    r.Code,
+                    StockReturnCode = r.StockReturn.Code,
+                    r.Amount,
+                    r.RefundDate,
+                    r.PaymentMethod,
+                    r.Note
+                })
+                .ToListAsync();
+
             var ledgerEntries = await _db.DebtLedgerEntries
                 .Include(e => e.CreatedByUser)
                 .Where(e => e.TargetType == PaymentTargetTypes.Supplier && e.SupplierId == targetId)
@@ -265,7 +299,7 @@ public class DebtsController : ControllerBase
                 })
                 .ToListAsync();
 
-            return Ok(new { partner = supplier, invoices, payments, ledgerEntries });
+            return Ok(new { partner = supplier, invoices, payments, refunds, ledgerEntries });
         }
 
         return BadRequest(new { message = "TargetType phải là Customer hoặc Supplier." });
@@ -353,7 +387,7 @@ public class DebtsController : ControllerBase
                     return BadRequest(new { message = $"Số tiền thu ({request.Amount:N0}) vượt quá số nợ hiện tại ({customer.CurrentDebt:N0})." });
 
                 var openInvoices = await _db.StockOuts
-                    .Where(s => s.CustomerId == customer.Id && s.Status == VoucherStatus.Confirmed && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0)
+                    .Where(s => s.CustomerId == customer.Id && s.Status == VoucherStatus.Confirmed && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0)
                     .OrderBy(s => s.DueDate ?? s.ExportDate)
                     .ThenBy(s => s.Id)
                     .ToListAsync();
@@ -365,7 +399,7 @@ public class DebtsController : ControllerBase
                     if (stockOut == null || stockOut.CustomerId != customer.Id || stockOut.Status != VoucherStatus.Confirmed)
                         return BadRequest(new { message = "Phiếu xuất không hợp lệ." });
 
-                    var remaining = stockOut.TotalAmount - stockOut.PaidAmount - stockOut.ReturnedAmount;
+                    var remaining = stockOut.TotalAmount - stockOut.PaidAmount - stockOut.ReturnedAmount + stockOut.RefundedAmount;
                     if (request.Amount > remaining)
                         return BadRequest(new { message = $"Số tiền thanh toán vượt quá phần nợ còn lại của phiếu {stockOut.Code} ({remaining:N0})." });
 
@@ -377,7 +411,7 @@ public class DebtsController : ControllerBase
                     var remainingPayment = request.Amount;
                     foreach (var invoice in openInvoices)
                     {
-                        var invRemain = invoice.TotalAmount - invoice.PaidAmount - invoice.ReturnedAmount;
+                        var invRemain = invoice.TotalAmount - invoice.PaidAmount - invoice.ReturnedAmount + invoice.RefundedAmount;
                         var allocation = Math.Min(remainingPayment, invRemain);
                         if (allocation <= 0) continue;
                         invoice.PaidAmount += allocation;
@@ -436,7 +470,7 @@ public class DebtsController : ControllerBase
                     return BadRequest(new { message = $"Số tiền trả ({request.Amount:N0}) vượt quá số nợ hiện tại ({supplier.CurrentDebt:N0})." });
 
                 var openInvoices = await _db.StockIns
-                    .Where(s => s.SupplierId == supplier.Id && s.Status == VoucherStatus.Confirmed && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0)
+                    .Where(s => s.SupplierId == supplier.Id && s.Status == VoucherStatus.Confirmed && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0)
                     .OrderBy(s => s.DueDate ?? s.ImportDate)
                     .ThenBy(s => s.Id)
                     .ToListAsync();
@@ -448,7 +482,7 @@ public class DebtsController : ControllerBase
                     if (stockIn == null || stockIn.SupplierId != supplier.Id || stockIn.Status != VoucherStatus.Confirmed)
                         return BadRequest(new { message = "Phiếu nhập không hợp lệ." });
 
-                    var remaining = stockIn.TotalAmount - stockIn.PaidAmount - stockIn.ReturnedAmount;
+                    var remaining = stockIn.TotalAmount - stockIn.PaidAmount - stockIn.ReturnedAmount + stockIn.RefundedAmount;
                     if (request.Amount > remaining)
                         return BadRequest(new { message = $"Số tiền thanh toán vượt quá phần nợ còn lại của phiếu {stockIn.Code} ({remaining:N0})." });
 
@@ -460,7 +494,7 @@ public class DebtsController : ControllerBase
                     var remainingPayment = request.Amount;
                     foreach (var invoice in openInvoices)
                     {
-                        var invRemain = invoice.TotalAmount - invoice.PaidAmount - invoice.ReturnedAmount;
+                        var invRemain = invoice.TotalAmount - invoice.PaidAmount - invoice.ReturnedAmount + invoice.RefundedAmount;
                         var allocation = Math.Min(remainingPayment, invRemain);
                         if (allocation <= 0) continue;
                         invoice.PaidAmount += allocation;

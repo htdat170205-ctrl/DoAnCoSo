@@ -29,6 +29,7 @@ public class AppDbContext : DbContext
     public DbSet<StockAdjustmentDetail> StockAdjustmentDetails => Set<StockAdjustmentDetail>();
     public DbSet<StockReturn> StockReturns => Set<StockReturn>();
     public DbSet<StockReturnDetail> StockReturnDetails => Set<StockReturnDetail>();
+    public DbSet<ReturnRefund> ReturnRefunds => Set<ReturnRefund>();
     public DbSet<StockReservation> StockReservations => Set<StockReservation>();
     public DbSet<StockReservationDetail> StockReservationDetails => Set<StockReservationDetail>();
     public DbSet<StockCardEntry> StockCardEntries => Set<StockCardEntry>();
@@ -54,8 +55,18 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<StockOut>().Property(v => v.PaidAmount).IsConcurrencyToken();
         modelBuilder.Entity<StockIn>().Property(v => v.Status).IsConcurrencyToken();
         modelBuilder.Entity<StockIn>().Property(v => v.ReturnedAmount).IsConcurrencyToken();
+        modelBuilder.Entity<StockIn>().Property(v => v.RefundedAmount).IsConcurrencyToken();
         modelBuilder.Entity<StockOut>().Property(v => v.Status).IsConcurrencyToken();
         modelBuilder.Entity<StockOut>().Property(v => v.ReturnedAmount).IsConcurrencyToken();
+        modelBuilder.Entity<StockOut>().Property(v => v.RefundedAmount).IsConcurrencyToken();
+        modelBuilder.Entity<StockReturn>().Property(r => r.RefundStatus).IsConcurrencyToken();
+        modelBuilder.Entity<ReturnRefund>().HasIndex(r => r.Code).IsUnique();
+        modelBuilder.Entity<ReturnRefund>().HasIndex(r => r.StockReturnId).IsUnique();
+        modelBuilder.Entity<ReturnRefund>()
+            .HasOne(r => r.StockReturn)
+            .WithOne(sr => sr.Refund)
+            .HasForeignKey<ReturnRefund>(r => r.StockReturnId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<VoucherDraft>().HasIndex(d => d.Code).IsUnique();
         modelBuilder.Entity<VoucherDraft>().Property(d => d.Status).IsConcurrencyToken();
         modelBuilder.Entity<User>().HasIndex(u => u.Username).IsUnique();

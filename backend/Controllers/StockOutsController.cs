@@ -45,7 +45,8 @@ public class StockOutsController : ControllerBase
                 s.TotalAmount,
                 s.PaidAmount,
                 s.ReturnedAmount,
-                RemainingDebt = Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount),
+                s.RefundedAmount,
+                RemainingDebt = Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount),
                 Details = s.Details.Select(d => new
                 {
                     d.Id,
@@ -113,9 +114,10 @@ public class StockOutsController : ControllerBase
                 s.TotalAmount,
                 s.PaidAmount,
                 s.ReturnedAmount,
-                RemainingDebt = s.Status == VoucherStatus.Cancelled ? 0 : Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount),
+                s.RefundedAmount,
+                RemainingDebt = s.Status == VoucherStatus.Cancelled ? 0 : Math.Max(0, s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount),
                 s.DueDate,
-                IsOverdue = s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount) > 0,
+                IsOverdue = s.Status == VoucherStatus.Confirmed && s.DueDate.HasValue && s.DueDate.Value < DateTime.UtcNow && (s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount) > 0,
                 s.Note,
                 Details = s.Details.Select(d => new
                 {

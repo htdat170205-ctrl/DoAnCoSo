@@ -72,6 +72,8 @@ public static class DebtLedgerEntryTypes
     public const string CancelInvoice = "CANCEL_INVOICE";
     public const string SalesReturn = "SALES_RETURN";
     public const string PurchaseReturn = "PURCHASE_RETURN";
+    public const string SalesRefund = "SALES_REFUND";
+    public const string PurchaseRefund = "PURCHASE_REFUND";
 }
 
 /// <summary>
@@ -100,6 +102,7 @@ public class DebtLedgerEntry
     public int? StockInId { get; set; }
     public int? PaymentId { get; set; }
     public int? StockReturnId { get; set; }
+    public int? ReturnRefundId { get; set; }
 
     [Column(TypeName = "decimal(18,2)")]
     public decimal DebitAmount { get; set; } // Ghi Nợ (tăng công nợ)
