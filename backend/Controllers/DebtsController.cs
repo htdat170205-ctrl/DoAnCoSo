@@ -456,7 +456,19 @@ public class DebtsController : ControllerBase
                 });
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
-                return Ok(payment);
+                return Ok(new
+                {
+                    payment.Id,
+                    payment.Code,
+                    payment.TargetType,
+                    payment.CustomerId,
+                    payment.StockOutId,
+                    payment.Amount,
+                    payment.PaymentDate,
+                    payment.PaymentMethod,
+                    payment.Note,
+                    Allocations = appliedAllocations.Select(a => new { StockOutId = a.InvoiceId, a.Amount }).ToList()
+                });
             }
             else if (request.TargetType == PaymentTargetTypes.Supplier)
             {
@@ -539,7 +551,19 @@ public class DebtsController : ControllerBase
                 });
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
-                return Ok(payment);
+                return Ok(new
+                {
+                    payment.Id,
+                    payment.Code,
+                    payment.TargetType,
+                    payment.SupplierId,
+                    payment.StockInId,
+                    payment.Amount,
+                    payment.PaymentDate,
+                    payment.PaymentMethod,
+                    payment.Note,
+                    Allocations = appliedAllocations.Select(a => new { StockInId = a.InvoiceId, a.Amount }).ToList()
+                });
             }
 
             return BadRequest(new { message = "TargetType không hợp lệ." });
