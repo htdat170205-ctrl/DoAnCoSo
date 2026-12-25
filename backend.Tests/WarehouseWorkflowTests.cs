@@ -237,7 +237,12 @@ public class WarehouseWorkflowTests : IDisposable
             Details: new List<StockTransferItemRequest> { new(InventoryBatchId: 1, Quantity: 15) }
         ));
 
-        Assert.IsType<OkObjectResult>(res);
+        var transferId = DraftId(res);
+        // While InTransit: source deducted, destination batch not created yet
+        Assert.Equal(25, (await _db.InventoryBatches.SingleAsync()).RemainingQuantity);
+
+        // Confirm receipt at destination warehouse -> destination batch created
+        Assert.IsType<OkObjectResult>(await trfCtrl.Receive(transferId));
         var batches = await _db.InventoryBatches.OrderBy(b => b.Id).ToListAsync();
         Assert.Equal(2, batches.Count);
         Assert.Equal(25, batches[0].RemainingQuantity); // Kho 1 còn 25

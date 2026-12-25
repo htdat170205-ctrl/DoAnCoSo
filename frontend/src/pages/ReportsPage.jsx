@@ -90,7 +90,9 @@ export default function ReportsPage() {
           { title: 'Xuất kỳ', dataIndex: 'totalOut', align: 'right' },
           { title: 'Điều chỉnh', dataIndex: 'totalAdjust', align: 'right' },
           { title: 'Tồn cuối kỳ', dataIndex: 'closingStock', align: 'right', render: (v) => <b>{v}</b> },
+          { title: 'Đang chuyển', dataIndex: 'inTransitStock', align: 'right', render: (v) => v > 0 ? <span style={{ color: '#1677ff', fontWeight: 600 }}>{v}</span> : 0 },
           { title: 'Giá trị tồn (theo giá lô)', dataIndex: 'stockValue', align: 'right', render: formatCurrency },
+          { title: 'Giá trị đang chuyển', dataIndex: 'inTransitValue', align: 'right', render: formatCurrency },
         ]}
       />
     </div>

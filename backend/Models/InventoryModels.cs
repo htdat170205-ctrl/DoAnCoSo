@@ -150,12 +150,22 @@ public class StockOutDetail
     public decimal TotalPrice { get; set; }
 }
 
+public static class StockTransferStatus
+{
+    public const string InTransit = "InTransit";
+    public const string Received = "Received";
+    public const string Cancelled = "Cancelled";
+}
+
 public class StockTransfer
 {
     public int Id { get; set; }
 
     [Required, MaxLength(40)]
     public string Code { get; set; } = string.Empty;
+
+    [Required, MaxLength(20)]
+    public string Status { get; set; } = StockTransferStatus.Received;
 
     public int SourceWarehouseId { get; set; }
     public Warehouse SourceWarehouse { get; set; } = null!;
@@ -165,6 +175,17 @@ public class StockTransfer
 
     public int UserId { get; set; }
     public User User { get; set; } = null!;
+
+    public int? ReceivedByUserId { get; set; }
+    public User? ReceivedByUser { get; set; }
+    public DateTime? ReceivedAt { get; set; }
+
+    public int? CancelledByUserId { get; set; }
+    public User? CancelledByUser { get; set; }
+    public DateTime? CancelledAt { get; set; }
+
+    [MaxLength(500)]
+    public string? CancellationReason { get; set; }
 
     public DateTime TransferDate { get; set; } = DateTime.UtcNow;
 
@@ -188,8 +209,8 @@ public class StockTransferDetail
     public int SourceBatchId { get; set; }
     public InventoryBatch SourceBatch { get; set; } = null!;
 
-    public int DestinationBatchId { get; set; }
-    public InventoryBatch DestinationBatch { get; set; } = null!;
+    public int? DestinationBatchId { get; set; }
+    public InventoryBatch? DestinationBatch { get; set; }
 
     [Column(TypeName = "decimal(18,2)")]
     public decimal Quantity { get; set; }
@@ -265,6 +286,7 @@ public static class StockCardTransactionTypes
     public const string Adjust = "ADJUST";
     public const string TransferIn = "TRANSFER_IN";
     public const string TransferOut = "TRANSFER_OUT";
+    public const string TransferCancel = "TRANSFER_CANCEL";
     public const string CancelIn = "CANCEL_IN";
     public const string CancelOut = "CANCEL_OUT";
     public const string SalesReturn = "SALES_RETURN";
