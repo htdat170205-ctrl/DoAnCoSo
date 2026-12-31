@@ -216,6 +216,86 @@ public class TeacherReviewWorkflowTests : IDisposable
         Assert.Equal(5m, planned[1].GetProperty("quantity").GetDecimal());
     }
 
+    [Fact]
+    public async Task Group1_ConcurrentPendingStockOutDrafts_ShowPendingConflictWarning()
+    {
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        var outCtrl = new StockOutsController(_db, NullLogger<StockOutsController>.Instance);
+        var draftCtrl = new VoucherDraftsController(_db);
+        AttachAdmin(inCtrl); AttachAdmin(outCtrl); AttachAdmin(draftCtrl);
+
+        // Seed 25 units available in Warehouse 1
+        var dIn = GetId(await inCtrl.Create(new CreateStockInRequest(
+            1, 1, DateTime.UtcNow.AddDays(-2), 0, null, null,
+            new List<StockInItemRequest> { new(1, "BC-CONFLICT", 25, 100_000, 120_000, DateTime.UtcNow.AddDays(90), DateTime.UtcNow.AddDays(-5)) })));
+        Assert.IsType<OkObjectResult>(await inCtrl.Approve(dIn));
+
+        // Draft 1 wants 15 (individually OK <= 25), Draft 2 wants 20 (individually OK <= 25), combined = 35 > 25
+        Assert.IsType<OkObjectResult>(await outCtrl.Create(new CreateStockOutRequest(
+            1, 1, DateTime.UtcNow, 0, null, "Phiếu 1", "FEFO",
+            new List<StockOutItemRequest> { new(null, 1, 15, null) })));
+        Assert.IsType<OkObjectResult>(await outCtrl.Create(new CreateStockOutRequest(
+            1, 1, DateTime.UtcNow, 0, null, "Phiếu 2", "FEFO",
+            new List<StockOutItemRequest> { new(null, 1, 20, null) })));
+
+        var pendingRes = Assert.IsType<OkObjectResult>(await draftCtrl.GetPending("PX"));
+        var json = JsonSerializer.Serialize(pendingRes.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(2, doc.RootElement.GetArrayLength());
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            Assert.Equal(JsonValueKind.Null, item.GetProperty("allocationWarning").ValueKind);
+            var conflict = item.GetProperty("pendingConflictWarning").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(conflict));
+            Assert.Contains("35", conflict);
+            Assert.Contains("25", conflict);
+        }
+    }
+
+    [Fact]
+    public async Task Group1_SingleStockInVoucher_AllowsMultipleLotsOfSameProductWithDifferentBarcodesAndExpiries()
+    {
+        var inCtrl = new StockInsController(_db, NullLogger<StockInsController>.Instance);
+        AttachAdmin(inCtrl);
+
+        var exp1 = DateTime.UtcNow.AddDays(30);
+        var exp2 = DateTime.UtcNow.AddDays(120);
+        var draftId = GetId(await inCtrl.Create(new CreateStockInRequest(
+            WarehouseId: 1, SupplierId: 1, ImportDate: DateTime.UtcNow, PaidAmount: 0, DueDate: null, Note: "Nhập 2 lô cùng SP",
+            Details: new List<StockInItemRequest>
+            {
+                new(1, "BC-MULTI-L1", 10, 95_000, 120_000, exp1, DateTime.UtcNow.AddDays(-10)),
+                new(1, "BC-MULTI-L2", 20, 98_000, 125_000, exp2, DateTime.UtcNow.AddDays(-2))
+            })));
+
+        Assert.IsType<OkObjectResult>(await inCtrl.Approve(draftId));
+
+        var batches = await _db.InventoryBatches.Where(b => b.ProductId == 1).OrderBy(b => b.ExpiryDate).ToListAsync();
+        Assert.Equal(2, batches.Count);
+        Assert.Equal("BC-MULTI-L1", batches[0].Barcode);
+        Assert.Equal(10m, batches[0].RemainingQuantity);
+        Assert.Equal("BC-MULTI-L2", batches[1].Barcode);
+        Assert.Equal(20m, batches[1].RemainingQuantity);
+    }
+
+    [Fact]
+    public async Task Group1_DbSeeder_SeedsAdmin2IdempotentlyOnExistingDatabase()
+    {
+        // Existing test DB already has 1 admin user and no admin2
+        Assert.False(await _db.Users.AnyAsync(u => u.Username == "admin2"));
+
+        await DbSeeder.SeedAsync(_db);
+        Assert.Equal(1, await _db.Users.CountAsync(u => u.Username == "admin2"));
+        var admin2 = await _db.Users.SingleAsync(u => u.Username == "admin2");
+        Assert.Equal(UserRoles.Admin, admin2.Role);
+        Assert.True(admin2.IsActive);
+
+        // Calling SeedAsync again must remain idempotent
+        await DbSeeder.SeedAsync(_db);
+        Assert.Equal(1, await _db.Users.CountAsync(u => u.Username == "admin2"));
+    }
+
     public void Dispose()
     {
         _db.Dispose();

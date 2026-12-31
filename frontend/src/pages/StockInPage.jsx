@@ -1,8 +1,8 @@
 import { convertLines, unitFactor } from '../components/UnitSelector';
 import PendingVouchers from '../components/PendingVouchers';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, Switch, Descriptions, Tooltip, message, Typography, Divider } from 'antd';
-import { PlusOutlined, PrinterOutlined, StopOutlined, EyeOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { PlusOutlined, DeleteOutlined, PrinterOutlined, StopOutlined, EyeOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -32,8 +32,11 @@ export default function StockInPage() {
   const [form] = Form.useForm();
   const paidAmountWatch = Form.useWatch('paidAmount', form) || 0;
 
-  // Keyed by productId so search / pagination never discards entered rows
+  // Keyed by rowKey ("p-{productId}" or "extra-{seq}") so search / pagination never discards entered rows
+  // and a single StockIn voucher can hold multiple lots (different barcodes/expiry dates/prices) for the same product.
   const [entries, setEntries] = useState({});
+  const [extraRows, setExtraRows] = useState([]);
+  const extraSeqRef = useRef(0);
   const [productSearch, setProductSearch] = useState('');
   const [onlySelected, setOnlySelected] = useState(false);
   const [tablePage, setTablePage] = useState(1);
@@ -69,16 +72,46 @@ export default function StockInPage() {
   useEffect(() => { loadOptions(); }, []);
   useEffect(() => { loadList(); }, [page, pageSize, appliedSearch]);
 
-  const updateEntry = (productId, patch) => {
+  const updateEntry = (rowKey, patch) => {
     setEntries((prev) => ({
       ...prev,
-      [productId]: { ...(prev[productId] || {}), ...patch },
+      [rowKey]: { ...(prev[rowKey] || {}), ...patch },
     }));
   };
 
-  const changeEntryUnit = (product, newUnitId) => {
+  const addExtraLot = (productId) => {
+    extraSeqRef.current += 1;
+    const newKey = `extra-${extraSeqRef.current}`;
+    setExtraRows((prev) => [...prev, { rowKey: newKey, productId }]);
     setEntries((prev) => {
-      const cur = prev[product.id] || {};
+      const base = prev[`p-${productId}`] || {};
+      return {
+        ...prev,
+        [newKey]: {
+          inputUnitId: base.inputUnitId,
+          importPrice: base.importPrice ?? null,
+          salePrice: base.salePrice ?? null,
+          quantity: null,
+          barcode: '',
+          manufactureDate: null,
+          expiryDate: null,
+        },
+      };
+    });
+  };
+
+  const removeExtraLot = (rowKey) => {
+    setExtraRows((prev) => prev.filter((r) => r.rowKey !== rowKey));
+    setEntries((prev) => {
+      const next = { ...prev };
+      delete next[rowKey];
+      return next;
+    });
+  };
+
+  const changeEntryUnit = (rowKey, product, newUnitId) => {
+    setEntries((prev) => {
+      const cur = prev[rowKey] || {};
       const oldFactor = unitFactor(product.id, cur.inputUnitId, conversions);
       const newFactor = unitFactor(product.id, newUnitId, conversions);
       const next = { ...cur, inputUnitId: newUnitId };
@@ -88,23 +121,41 @@ export default function StockInPage() {
       if (cur.salePrice != null) {
         next.salePrice = Math.round((cur.salePrice / oldFactor) * newFactor * 100) / 100;
       }
-      return { ...prev, [product.id]: next };
+      return { ...prev, [rowKey]: next };
     });
   };
 
-  const selectedRows = useMemo(() => {
-    return products
-      .map((p) => ({ product: p, entry: entries[p.id] }))
-      .filter(({ entry }) => entry && Number(entry.quantity) > 0);
-  }, [products, entries]);
+  const tableRows = useMemo(() => {
+    const extrasByProduct = {};
+    for (const ex of extraRows) {
+      if (!extrasByProduct[ex.productId]) extrasByProduct[ex.productId] = [];
+      extrasByProduct[ex.productId].push(ex);
+    }
+    const rows = [];
+    for (const p of products) {
+      rows.push({ rowKey: `p-${p.id}`, product: p, isExtra: false, lotNumber: 1 });
+      const extras = extrasByProduct[p.id] || [];
+      extras.forEach((ex, idx) => {
+        rows.push({ rowKey: ex.rowKey, product: p, isExtra: true, lotNumber: idx + 2 });
+      });
+    }
+    return rows;
+  }, [products, extraRows]);
 
-  const filteredProducts = useMemo(() => {
-    return products.filter((p) => {
-      if (onlySelected && !(entries[p.id] && Number(entries[p.id].quantity) > 0)) return false;
+  const selectedRows = useMemo(() => {
+    return tableRows
+      .map((row) => ({ ...row, entry: entries[row.rowKey] }))
+      .filter(({ entry }) => entry && Number(entry.quantity) > 0);
+  }, [tableRows, entries]);
+
+  const filteredRows = useMemo(() => {
+    return tableRows.filter((row) => {
+      const p = row.product;
+      if (onlySelected && !(entries[row.rowKey] && Number(entries[row.rowKey].quantity) > 0)) return false;
       if (!productSearch.trim()) return true;
       return matchesSearch(`${p.sku} ${p.name} ${p.unitName || ''}`, productSearch);
     });
-  }, [products, entries, onlySelected, productSearch]);
+  }, [tableRows, entries, onlySelected, productSearch]);
 
   const totalEstimatedAmount = useMemo(() => {
     return selectedRows.reduce((sum, { entry }) => sum + Number(entry.quantity || 0) * Number(entry.importPrice || 0), 0);
@@ -114,6 +165,7 @@ export default function StockInPage() {
     form.resetFields();
     form.setFieldsValue({ importDate: dayjs(), paidAmount: 0 });
     setEntries({});
+    setExtraRows([]);
     setProductSearch('');
     setOnlySelected(false);
     setTablePage(1);
@@ -121,6 +173,7 @@ export default function StockInPage() {
   };
 
   const handleSelectPO = (id) => {
+    setExtraRows([]);
     if (!id) {
       setEntries({});
       setOnlySelected(false);
@@ -134,7 +187,7 @@ export default function StockInPage() {
     for (const l of o.lines) {
       const remaining = l.quantity * l.factor - l.receivedBaseQuantity;
       if (remaining > 0) {
-        nextEntries[l.productId] = {
+        nextEntries[`p-${l.productId}`] = {
           quantity: remaining,
           importPrice: Math.round((l.unitPrice / l.factor) * 100) / 100,
           salePrice: null,
@@ -153,16 +206,17 @@ export default function StockInPage() {
   const handleCreate = async (values) => {
     try {
       if (selectedRows.length === 0) {
-        message.error('Vui lòng nhập số lượng (> 0) cho ít nhất 1 sản phẩm.');
+        message.error('Vui lòng nhập số lượng (> 0) cho ít nhất 1 lô sản phẩm.');
         return;
       }
 
       const seenBarcodes = new Set();
       const rawDetails = [];
-      for (const { product, entry } of selectedRows) {
+      for (const { product, lotNumber, isExtra, entry } of selectedRows) {
+        const label = isExtra ? `${product.sku} - ${product.name} (Lô ${lotNumber})` : `${product.sku} - ${product.name}`;
         const barcode = (entry.barcode || '').trim();
         if (!barcode) {
-          message.error(`Vui lòng nhập mã vạch lô cho sản phẩm "${product.sku} - ${product.name}".`);
+          message.error(`Vui lòng nhập mã vạch lô cho "${label}".`);
           return;
         }
         const barcodeKey = barcode.toLowerCase();
@@ -173,19 +227,19 @@ export default function StockInPage() {
         seenBarcodes.add(barcodeKey);
 
         if (entry.importPrice == null || Number(entry.importPrice) < 0) {
-          message.error(`Vui lòng nhập giá nhập hợp lệ cho "${product.name}".`);
+          message.error(`Vui lòng nhập giá nhập hợp lệ cho "${label}".`);
           return;
         }
         if (entry.salePrice == null || Number(entry.salePrice) < 0) {
-          message.error(`Vui lòng nhập giá bán hợp lệ cho "${product.name}".`);
+          message.error(`Vui lòng nhập giá bán hợp lệ cho "${label}".`);
           return;
         }
         if (product.requiresExpiryDate && !entry.expiryDate) {
-          message.error(`Sản phẩm "${product.name}" thuộc loại bắt buộc nhập hạn sử dụng.`);
+          message.error(`Sản phẩm "${label}" thuộc loại bắt buộc nhập hạn sử dụng.`);
           return;
         }
         if (entry.manufactureDate && entry.expiryDate && !entry.expiryDate.isAfter(entry.manufactureDate, 'day')) {
-          message.error(`Hạn sử dụng phải lớn hơn ngày sản xuất cho "${product.name}".`);
+          message.error(`Hạn sử dụng phải lớn hơn ngày sản xuất cho "${label}".`);
           return;
         }
 
@@ -217,6 +271,7 @@ export default function StockInPage() {
       setModalOpen(false);
       form.resetFields();
       setEntries({});
+      setExtraRows([]);
       loadData();
     } catch (err) {
       message.error(err.response?.data?.message || err.message || 'Lỗi tạo phiếu nhập');
@@ -365,12 +420,12 @@ export default function StockInPage() {
       </Modal>
 
       <Modal
-        title="Lập Phiếu Nhập Kho (Nhập số lượng trực tiếp trên bảng — chỉ lưu dòng SL > 0)"
+        title="Lập Phiếu Nhập Kho (Nhập trực tiếp trên bảng — bấm + Lô nếu 1 SP có nhiều HSD/mã vạch)"
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
-        width={1220}
-        okText={`Lưu phiếu nhập (${selectedRows.length} SP)`}
+        width={1240}
+        okText={`Lưu phiếu nhập (${selectedRows.length} lô)`}
         cancelText="Hủy"
       >
         <Form form={form} layout="vertical" onFinish={handleCreate}>
@@ -413,46 +468,71 @@ export default function StockInPage() {
                 </Space>
               </Space>
               <Space size="middle">
-                <Tag color="blue">Đã chọn: <b>{selectedRows.length}</b> SP</Tag>
+                <Tag color="blue">Đã chọn: <b>{selectedRows.length}</b> lô</Tag>
                 <Tag color="green">Tổng tiền dự kiến: <b>{formatCurrency(totalEstimatedAmount)}</b></Tag>
               </Space>
             </div>
 
             <Table
-              dataSource={filteredProducts}
-              rowKey="id"
+              dataSource={filteredRows}
+              rowKey="rowKey"
               size="small"
-              scroll={{ x: 1160 }}
+              scroll={{ x: 1180 }}
               pagination={{
                 current: tablePage,
                 pageSize: tablePageSize,
                 showSizeChanger: true,
                 pageSizeOptions: ['5', '10', '20'],
-                showTotal: (t) => `Tổng ${t} sản phẩm (dữ liệu đã nhập được giữ khi tìm kiếm / chuyển trang)`,
+                showTotal: (t) => `Tổng ${t} dòng (dữ liệu đã nhập được giữ khi tìm kiếm / chuyển trang)`,
                 onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
               }}
-              rowClassName={(p) => (entries[p.id] && Number(entries[p.id].quantity) > 0 ? 'ant-table-row-selected' : '')}
+              rowClassName={(row) => (entries[row.rowKey] && Number(entries[row.rowKey].quantity) > 0 ? 'ant-table-row-selected' : '')}
               columns={[
-                { title: 'SKU', dataIndex: 'sku', width: 85, fixed: 'left' },
+                {
+                  title: 'SKU',
+                  width: 85,
+                  fixed: 'left',
+                  render: (_, row) => row.isExtra ? <Tag color="purple">Lô {row.lotNumber}</Tag> : row.product.sku,
+                },
                 {
                   title: 'Sản phẩm',
-                  dataIndex: 'name',
-                  width: 190,
+                  width: 220,
                   fixed: 'left',
-                  render: (name, p) => (
-                    <div>
-                      <div style={{ fontWeight: 500 }}>{name}</div>
-                      {p.requiresExpiryDate && <Tag color="volcano" style={{ fontSize: 11, marginTop: 2 }}>Bắt buộc HSD</Tag>}
-                    </div>
-                  ),
+                  render: (_, row) => {
+                    const p = row.product;
+                    return (
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                          <span style={{ fontWeight: row.isExtra ? 400 : 500, color: row.isExtra ? '#595959' : undefined }}>
+                            {p.name}
+                          </span>
+                          {!row.isExtra ? (
+                            <Tooltip title="Thêm 1 dòng lô khác (khác HSD / mã vạch / giá) cho sản phẩm này">
+                              <Button size="small" type="link" style={{ padding: '0 4px', height: 'auto', fontSize: 12 }} onClick={() => addExtraLot(p.id)}>
+                                + Lô
+                              </Button>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip title="Xóa dòng lô phụ này">
+                              <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => removeExtraLot(row.rowKey)} />
+                            </Tooltip>
+                          )}
+                        </div>
+                        {p.requiresExpiryDate && !row.isExtra && (
+                          <Tag color="volcano" style={{ fontSize: 11, marginTop: 2 }}>Bắt buộc HSD</Tag>
+                        )}
+                      </div>
+                    );
+                  },
                 },
                 {
                   title: 'ĐVT',
                   width: 120,
-                  render: (_, p) => {
+                  render: (_, row) => {
+                    const p = row.product;
                     const alternatives = conversions.filter((c) => c.productId === p.id);
                     if (!alternatives.length) return <span>{p.unitName}</span>;
-                    const entry = entries[p.id] || {};
+                    const entry = entries[row.rowKey] || {};
                     return (
                       <Select
                         {...SEARCHABLE_SELECT_PROPS}
@@ -463,7 +543,7 @@ export default function StockInPage() {
                           { value: p.unitId, label: p.unitName },
                           ...alternatives.map((c) => ({ value: c.unitId, label: `${c.unitName} ×${c.factor}` })),
                         ]}
-                        onChange={(uid) => changeEntryUnit(p, uid)}
+                        onChange={(uid) => changeEntryUnit(row.rowKey, p, uid)}
                       />
                     );
                   },
@@ -471,95 +551,101 @@ export default function StockInPage() {
                 {
                   title: 'SL nhập',
                   width: 88,
-                  render: (_, p) => (
+                  render: (_, row) => (
                     <InputNumber
                       size="small"
                       min={0}
                       style={{ width: '100%' }}
                       placeholder="0"
-                      value={entries[p.id]?.quantity ?? null}
-                      onChange={(v) => updateEntry(p.id, { quantity: v })}
+                      value={entries[row.rowKey]?.quantity ?? null}
+                      onChange={(v) => updateEntry(row.rowKey, { quantity: v })}
                     />
                   ),
                 },
                 {
                   title: 'Mã vạch lô (*)',
                   width: 170,
-                  render: (_, p) => (
-                    <Space.Compact size="small" style={{ width: '100%' }}>
-                      <Input
-                        placeholder="Nhập mã vạch"
-                        status={entries[p.id]?.quantity > 0 && !(entries[p.id]?.barcode || '').trim() ? 'error' : undefined}
-                        value={entries[p.id]?.barcode || ''}
-                        onChange={(e) => updateEntry(p.id, { barcode: e.target.value })}
-                      />
-                      <Tooltip title="Tạo nhanh mã vạch gợi ý">
-                        <Button
-                          icon={<ThunderboltOutlined />}
-                          onClick={() => updateEntry(p.id, { barcode: `${p.sku}-${dayjs().format('YYMMDD')}` })}
+                  render: (_, row) => {
+                    const p = row.product;
+                    const suggested = row.isExtra
+                      ? `${p.sku}-${dayjs().format('YYMMDD')}-L${row.lotNumber}`
+                      : `${p.sku}-${dayjs().format('YYMMDD')}`;
+                    return (
+                      <Space.Compact size="small" style={{ width: '100%' }}>
+                        <Input
+                          placeholder="Nhập mã vạch"
+                          status={entries[row.rowKey]?.quantity > 0 && !(entries[row.rowKey]?.barcode || '').trim() ? 'error' : undefined}
+                          value={entries[row.rowKey]?.barcode || ''}
+                          onChange={(e) => updateEntry(row.rowKey, { barcode: e.target.value })}
                         />
-                      </Tooltip>
-                    </Space.Compact>
-                  ),
+                        <Tooltip title={`Tạo nhanh mã vạch gợi ý (${suggested})`}>
+                          <Button
+                            icon={<ThunderboltOutlined />}
+                            onClick={() => updateEntry(row.rowKey, { barcode: suggested })}
+                          />
+                        </Tooltip>
+                      </Space.Compact>
+                    );
+                  },
                 },
                 {
                   title: 'Giá nhập (VNĐ)',
                   width: 120,
-                  render: (_, p) => (
+                  render: (_, row) => (
                     <InputNumber
                       {...CURRENCY_INPUT_PROPS}
                       size="small"
                       min={0}
-                      status={entries[p.id]?.quantity > 0 && entries[p.id]?.importPrice == null ? 'error' : undefined}
+                      status={entries[row.rowKey]?.quantity > 0 && entries[row.rowKey]?.importPrice == null ? 'error' : undefined}
                       style={{ width: '100%' }}
                       placeholder="0"
-                      value={entries[p.id]?.importPrice ?? null}
-                      onChange={(v) => updateEntry(p.id, { importPrice: v })}
+                      value={entries[row.rowKey]?.importPrice ?? null}
+                      onChange={(v) => updateEntry(row.rowKey, { importPrice: v })}
                     />
                   ),
                 },
                 {
                   title: 'Giá bán (VNĐ)',
                   width: 120,
-                  render: (_, p) => (
+                  render: (_, row) => (
                     <InputNumber
                       {...CURRENCY_INPUT_PROPS}
                       size="small"
                       min={0}
-                      status={entries[p.id]?.quantity > 0 && entries[p.id]?.salePrice == null ? 'error' : undefined}
+                      status={entries[row.rowKey]?.quantity > 0 && entries[row.rowKey]?.salePrice == null ? 'error' : undefined}
                       style={{ width: '100%' }}
                       placeholder="0"
-                      value={entries[p.id]?.salePrice ?? null}
-                      onChange={(v) => updateEntry(p.id, { salePrice: v })}
+                      value={entries[row.rowKey]?.salePrice ?? null}
+                      onChange={(v) => updateEntry(row.rowKey, { salePrice: v })}
                     />
                   ),
                 },
                 {
                   title: 'Ngày sản xuất',
                   width: 125,
-                  render: (_, p) => (
+                  render: (_, row) => (
                     <DatePicker
                       size="small"
                       format="DD/MM/YYYY"
                       placeholder="Chọn NSX"
                       style={{ width: '100%' }}
-                      value={entries[p.id]?.manufactureDate || null}
-                      onChange={(d) => updateEntry(p.id, { manufactureDate: d })}
+                      value={entries[row.rowKey]?.manufactureDate || null}
+                      onChange={(d) => updateEntry(row.rowKey, { manufactureDate: d })}
                     />
                   ),
                 },
                 {
                   title: 'Hạn sử dụng',
                   width: 125,
-                  render: (_, p) => (
+                  render: (_, row) => (
                     <DatePicker
                       size="small"
                       format="DD/MM/YYYY"
-                      placeholder={p.requiresExpiryDate ? 'Bắt buộc *' : 'Tùy chọn'}
-                      status={entries[p.id]?.quantity > 0 && p.requiresExpiryDate && !entries[p.id]?.expiryDate ? 'error' : undefined}
+                      placeholder={row.product.requiresExpiryDate ? 'Bắt buộc *' : 'Tùy chọn'}
+                      status={entries[row.rowKey]?.quantity > 0 && row.product.requiresExpiryDate && !entries[row.rowKey]?.expiryDate ? 'error' : undefined}
                       style={{ width: '100%' }}
-                      value={entries[p.id]?.expiryDate || null}
-                      onChange={(d) => updateEntry(p.id, { expiryDate: d })}
+                      value={entries[row.rowKey]?.expiryDate || null}
+                      onChange={(d) => updateEntry(row.rowKey, { expiryDate: d })}
                     />
                   ),
                 },
@@ -567,8 +653,8 @@ export default function StockInPage() {
                   title: 'Thành tiền',
                   width: 110,
                   align: 'right',
-                  render: (_, p) => {
-                    const e = entries[p.id];
+                  render: (_, row) => {
+                    const e = entries[row.rowKey];
                     const amt = Number(e?.quantity || 0) * Number(e?.importPrice || 0);
                     return amt > 0 ? <b>{formatCurrency(amt)}</b> : '—';
                   },
