@@ -64,6 +64,7 @@ export default function ProductsPage() {
 
   const openModal = (record = null) => {
     setEditing(record);
+    form.resetFields();
     form.setFieldsValue(record || { minStockLevel: 10, isActive: true });
     setModalOpen(true);
   };

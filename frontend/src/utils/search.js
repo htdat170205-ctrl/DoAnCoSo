@@ -40,3 +40,14 @@ export function renderRemainingLifeTag(percent, isExpired) {
   }
   return { color: 'green', text: `${rounded}%` };
 }
+
+export const CURRENCY_INPUT_PROPS = {
+  formatter: (value) => (value === undefined || value === null || value === '' ? '' : `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')),
+  parser: (value) => (value ? value.replace(/,/g, '').replace(/[^\d.]/g, '') : ''),
+};
+
+export function preventTableEnterSubmit(e) {
+  if (e.key === 'Enter' && e.target?.tagName === 'INPUT') {
+    e.preventDefault();
+  }
+}

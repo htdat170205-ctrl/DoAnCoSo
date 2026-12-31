@@ -31,6 +31,7 @@ export default function WarehousesPage() {
 
   const openModal = (record = null) => {
     setEditing(record);
+    form.resetFields();
     form.setFieldsValue(record || { isActive: true });
     setModalOpen(true);
   };
