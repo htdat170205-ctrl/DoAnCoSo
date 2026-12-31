@@ -128,6 +128,8 @@ public class StockOutsController : ControllerBase
                     ProductName = d.Product.Name,
                     BatchCode = d.InventoryBatch.BatchCode,
                     Barcode = d.InventoryBatch.Barcode,
+                    ManufactureDate = d.InventoryBatch.ManufactureDate,
+                    ExpiryDate = d.InventoryBatch.ExpiryDate,
                     d.Quantity,
                     d.UnitPrice,
                     d.TotalPrice

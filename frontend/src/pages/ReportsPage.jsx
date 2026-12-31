@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Table, Button, Select, DatePicker, Space, Typography, message } from 'antd';
 import { FileExcelOutlined, FilePdfOutlined } from '@ant-design/icons';
 import client, { formatCurrency } from '../api/client';
+import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
 
 const { Title } = Typography;
 const { RangePicker } = DatePicker;
@@ -60,7 +61,7 @@ export default function ReportsPage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Title level={4} style={{ margin: 0 }}>Báo cáo Nhập - Xuất - Tồn theo kỳ</Title>
         <Space wrap>
-          <Select placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={setWarehouseId}
+          <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={setWarehouseId}
             options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
           <RangePicker value={dates} onChange={setDates} />
           <Button icon={<FileExcelOutlined />} onClick={() => downloadFile('/reports/inventory/export-excel', 'BaoCaoTonKho.xlsx')}>

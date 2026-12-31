@@ -8,7 +8,8 @@ public record StockInItemRequest(
     [Range(0.01, double.MaxValue, ErrorMessage = "Số lượng phải lớn hơn 0")] decimal Quantity,
     [Range(0, double.MaxValue, ErrorMessage = "Giá nhập không hợp lệ")] decimal ImportPrice,
     [Range(0, double.MaxValue, ErrorMessage = "Giá bán không hợp lệ")] decimal SalePrice,
-    DateTime? ExpiryDate
+    DateTime? ExpiryDate,
+    DateTime? ManufactureDate = null
 );
 
 public record CreateStockInRequest(

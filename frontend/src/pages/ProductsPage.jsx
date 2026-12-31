@@ -4,6 +4,7 @@ import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS, renderRemainingLifeTag } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -116,6 +117,7 @@ export default function ProductsPage() {
             allowClear
           />
           <Select
+            {...SEARCHABLE_SELECT_PROPS}
             placeholder="Tất cả kho"
             allowClear
             style={{ width: 180 }}
@@ -145,10 +147,23 @@ export default function ProductsPage() {
               size="small"
               columns={[
                 { title: 'Mã lô', dataIndex: 'batchCode', width: 160 },
-                { title: 'Mã vạch (Barcode)', dataIndex: 'barcode', width: 160 },
+                { title: 'Mã vạch (Barcode)', dataIndex: 'barcode', width: 150 },
                 { title: 'Kho', dataIndex: 'warehouseName', width: 130 },
-                { title: 'Ngày nhập', dataIndex: 'importDate', width: 110, render: (v) => dayjs(v).format('DD/MM/YYYY') },
-                { title: 'Hạn SD', dataIndex: 'expiryDate', width: 110, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '-' },
+                { title: 'Ngày nhập', dataIndex: 'importDate', width: 105, render: (v) => dayjs(v).format('DD/MM/YYYY') },
+                { title: 'Ngày SX', dataIndex: 'manufactureDate', width: 105, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '-' },
+                { title: 'Hạn SD', dataIndex: 'expiryDate', width: 105, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '-' },
+                {
+                  title: '% Vòng đời',
+                  dataIndex: 'remainingLifePercent',
+                  width: 125,
+                  render: (v, b) => {
+                    const tag = renderRemainingLifeTag(v, b.isExpired);
+                    if (tag) return <Tag color={tag.color}>{tag.text}</Tag>;
+                    if (b.isExpired) return <Tag color="red">Hết hạn</Tag>;
+                    if (b.isNearExpiry) return <Tag color="orange">Cận hạn</Tag>;
+                    return '-';
+                  },
+                },
                 { title: 'Giá nhập', dataIndex: 'importPrice', align: 'right', render: formatCurrency },
                 { title: 'Giá bán', dataIndex: 'salePrice', align: 'right', render: formatCurrency },
                 { title: 'Tồn lô', dataIndex: 'remainingQuantity', align: 'right', render: (v) => <Tag color={v > 0 ? 'blue' : 'default'}>{v}</Tag> },
@@ -162,7 +177,16 @@ export default function ProductsPage() {
           { title: 'SKU', dataIndex: 'sku', width: 95 },
           { title: 'Tên sản phẩm', dataIndex: 'name' },
           { title: 'Quy cách', dataIndex: 'specification' },
-          { title: 'Loại', dataIndex: 'categoryName' },
+          {
+            title: 'Loại',
+            dataIndex: 'categoryName',
+            render: (v, r) => (
+              <Space size={4}>
+                <span>{v}</span>
+                {r.requiresExpiryDate && <Tag color="volcano" style={{ fontSize: 11 }}>Cần HSD</Tag>}
+              </Space>
+            ),
+          },
           { title: 'ĐVT', dataIndex: 'unitName', width: 80 },
           {
             title: 'Tổng tồn',
@@ -208,10 +232,10 @@ export default function ProductsPage() {
           </Form.Item>
           <Space style={{ width: '100%' }} size="middle">
             <Form.Item name="categoryId" label="Loại sản phẩm" rules={[{ required: true }]} style={{ flex: 1, minWidth: 200 }}>
-              <Select options={categories.map((c) => ({ value: c.id, label: c.name }))} />
+              <Select {...SEARCHABLE_SELECT_PROPS} options={categories.map((c) => ({ value: c.id, label: c.name }))} />
             </Form.Item>
             <Form.Item name="unitId" label="Đơn vị tính" rules={[{ required: true }]} style={{ flex: 1, minWidth: 160 }}>
-              <Select options={units.map((u) => ({ value: u.id, label: u.name }))} />
+              <Select {...SEARCHABLE_SELECT_PROPS} options={units.map((u) => ({ value: u.id, label: u.name }))} />
             </Form.Item>
           </Space>
           <Space style={{ width: '100%' }} size="middle">

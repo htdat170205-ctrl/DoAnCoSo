@@ -4,6 +4,7 @@ import { WarningOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid } from 'recharts';
 import dayjs from 'dayjs';
 import client, { formatCurrency } from '../api/client';
+import { renderRemainingLifeTag } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -99,25 +100,32 @@ export default function DashboardPage() {
         </Col>
 
         <Col xs={24} lg={12}>
-          <Card title={<span><ClockCircleOutlined style={{ color: '#cf1322', marginRight: 8 }} />Cảnh báo Lô sắp/đã hết hạn ≤ 30 ngày ({data.nearExpiryCount || 0})</span>}>
+          <Card title={<span><ClockCircleOutlined style={{ color: '#cf1322', marginRight: 8 }} />Cảnh báo Lô sắp/đã hết hạn (&lt; 10% vòng đời) ({data.nearExpiryCount || 0})</span>}>
             <Table
               dataSource={data.nearExpiryBatches || []}
               rowKey="id"
               pagination={false}
               size="small"
               columns={[
-                { title: 'Mã lô', dataIndex: 'batchCode', width: 130 },
+                { title: 'Mã lô', dataIndex: 'batchCode', width: 120 },
                 { title: 'Sản phẩm', dataIndex: 'productName' },
-                { title: 'Kho', dataIndex: 'warehouseName' },
-                { title: 'Tồn', dataIndex: 'remainingQuantity', align: 'right' },
+                { title: 'Kho', dataIndex: 'warehouseName', width: 95 },
+                { title: 'Tồn', dataIndex: 'remainingQuantity', align: 'right', width: 65 },
+                { title: 'Ngày SX', dataIndex: 'manufactureDate', width: 95, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '-' },
                 {
-                  title: 'Hạn SD',
+                  title: 'Hạn SD / Vòng đời',
                   dataIndex: 'expiryDate',
-                  render: (v, r) => (
-                    <Tag color={r.isExpired ? 'red' : 'orange'}>
-                      {dayjs(v).format('DD/MM/YYYY')} {r.isExpired ? '(Hết hạn)' : '(Cận date)'}
-                    </Tag>
-                  ),
+                  render: (v, r) => {
+                    const tag = renderRemainingLifeTag(r.remainingLifePercent, r.isExpired);
+                    return (
+                      <span>
+                        <div>{dayjs(v).format('DD/MM/YYYY')}</div>
+                        {tag
+                          ? <Tag color={tag.color}>{tag.text}</Tag>
+                          : <Tag color={r.isExpired ? 'red' : 'orange'}>{r.isExpired ? 'Hết hạn' : 'Cận date'}</Tag>}
+                      </span>
+                    );
+                  },
                 },
               ]}
             />

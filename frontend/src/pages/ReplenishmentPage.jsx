@@ -3,6 +3,7 @@ import { Card, Row, Col, Statistic, Table, Tag, Select, InputNumber, Button, Spa
 import { LineChartOutlined, ShoppingCartOutlined, CalculatorOutlined, WarningOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import client, { formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -60,6 +61,7 @@ export default function ReplenishmentPage() {
 
   const openQuickStockIn = (item) => {
     setStockInModal({ open: true, item });
+    form.resetFields();
     form.setFieldsValue({
       warehouseId: warehouseId || warehouses[0]?.id,
       supplierId: item.suggestedSupplierId || suppliers[0]?.id,
@@ -86,6 +88,7 @@ export default function ReplenishmentPage() {
           quantity: values.quantity,
           importPrice: values.importPrice,
           salePrice: values.salePrice,
+          manufactureDate: values.manufactureDate ? values.manufactureDate.toISOString() : null,
           expiryDate: values.expiryDate ? values.expiryDate.toISOString() : null,
         }],
       });
@@ -107,9 +110,9 @@ export default function ReplenishmentPage() {
           Dự báo hết hàng & Gợi ý nhập kho tối ưu (EWMA / ROP / EOQ)
         </Title>
         <Space wrap>
-          <Select placeholder="Tất cả kho" allowClear style={{ width: 170 }} value={warehouseId} onChange={setWarehouseId}
+          <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Tất cả kho" allowClear style={{ width: 170 }} value={warehouseId} onChange={setWarehouseId}
             options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
-          <Select style={{ width: 140 }} value={lookbackDays} onChange={setLookbackDays}
+          <Select {...SEARCHABLE_SELECT_PROPS} style={{ width: 140 }} value={lookbackDays} onChange={setLookbackDays}
             options={[
               { value: 30, label: 'Lịch sử 30 ngày' },
               { value: 60, label: 'Lịch sử 60 ngày' },
@@ -119,7 +122,7 @@ export default function ReplenishmentPage() {
             <span>Lead Time:</span>
             <InputNumber min={1} max={60} value={leadTimeDays} onChange={(v) => setLeadTimeDays(v || 5)} addonAfter="ngày" style={{ width: 115 }} />
           </Space>
-          <Select style={{ width: 145 }} value={serviceLevel} onChange={setServiceLevel}
+          <Select {...SEARCHABLE_SELECT_PROPS} style={{ width: 145 }} value={serviceLevel} onChange={setServiceLevel}
             options={[
               { value: 0.90, label: 'Phục vụ 90%' },
               { value: 0.95, label: 'Phục vụ 95%' },
@@ -241,26 +244,29 @@ export default function ReplenishmentPage() {
         cancelText="Hủy"
       >
         <Form form={form} layout="vertical" onFinish={handleQuickStockIn}>
-          <Space style={{ width: '100%' }} size="middle">
+          <Space style={{ width: '100%' }} size="middle" wrap>
             <Form.Item name="warehouseId" label="Kho nhập" rules={[{ required: true }]} style={{ width: 220 }}>
-              <Select options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
+              <Select {...SEARCHABLE_SELECT_PROPS} options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
             </Form.Item>
             <Form.Item name="supplierId" label="Nhà cung cấp" rules={[{ required: true }]} style={{ width: 230 }}>
-              <Select options={suppliers.map((s) => ({ value: s.id, label: s.name }))} />
+              <Select {...SEARCHABLE_SELECT_PROPS} options={suppliers.map((s) => ({ value: s.id, label: s.name }))} />
             </Form.Item>
           </Space>
-          <Space style={{ width: '100%' }} size="middle">
-            <Form.Item name="barcode" label="Mã vạch lô mới" rules={[{ required: true }]} style={{ width: 220 }}>
+          <Space style={{ width: '100%' }} size="middle" wrap>
+            <Form.Item name="barcode" label="Mã vạch lô mới" rules={[{ required: true }]} style={{ width: 190 }}>
               <Input />
             </Form.Item>
             <Form.Item name="quantity" label="Số lượng nhập" rules={[{ required: true }]} style={{ width: 120 }}>
               <InputNumber min={1} style={{ width: '100%' }} />
             </Form.Item>
-            <Form.Item name="expiryDate" label="Hạn sử dụng" style={{ width: 130 }}>
-              <DatePicker />
+            <Form.Item name="manufactureDate" label="Ngày sản xuất" style={{ width: 140 }}>
+              <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="expiryDate" label="Hạn sử dụng" style={{ width: 140 }}>
+              <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
             </Form.Item>
           </Space>
-          <Space style={{ width: '100%' }} size="middle">
+          <Space style={{ width: '100%' }} size="middle" wrap>
             <Form.Item name="importPrice" label="Giá nhập (VNĐ)" rules={[{ required: true }]} style={{ width: 150 }}>
               <InputNumber min={0} style={{ width: '100%' }} />
             </Form.Item>

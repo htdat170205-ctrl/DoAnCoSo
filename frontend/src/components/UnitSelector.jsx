@@ -1,4 +1,5 @@
 import { Form, Select } from 'antd';
+import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
 
 export function unitFactor(productId, unitId, conversions) {
   return conversions.find(c => c.productId === productId && c.unitId === unitId)?.factor || 1;
@@ -34,7 +35,7 @@ export default function UnitSelector({ form, index, productId, products, convers
         form.setFieldValue(['details', index, field], Math.round(line[field] / oldFactor * newFactor * 100) / 100);
     }
   };
-  return <Select style={{ width: 125 }} value={line?.inputUnitId || product.unitId}
+  return <Select {...SEARCHABLE_SELECT_PROPS} style={{ width: 125 }} value={line?.inputUnitId || product.unitId}
     options={[{ value: product.unitId, label: product.unitName }, ...alternatives.map(c => ({
       value: c.unitId, label: `${c.unitName} ×${c.factor}`
     }))]} onChange={change} />;

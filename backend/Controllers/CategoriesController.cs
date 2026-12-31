@@ -17,7 +17,7 @@ public class CategoriesController : ControllerBase
 
     [HttpGet("options")]
     public async Task<IActionResult> GetOptions() =>
-        Ok(await _db.Categories.OrderBy(c => c.Name).ThenBy(c => c.Id).Select(c => new { c.Id, c.Name }).ToListAsync());
+        Ok(await _db.Categories.OrderBy(c => c.Name).ThenBy(c => c.Id).Select(c => new { c.Id, c.Name, c.RequiresExpiryDate }).ToListAsync());
 
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? search, [FromQuery] int? page = null, [FromQuery] int? pageSize = null)
@@ -48,7 +48,12 @@ public class CategoriesController : ControllerBase
         if (await _db.Categories.AnyAsync(c => c.Name == request.Name))
             return BadRequest(new { message = "Tên loại sản phẩm đã tồn tại." });
 
-        var entity = new Category { Name = request.Name.Trim(), Description = request.Description?.Trim() };
+        var entity = new Category
+        {
+            Name = request.Name.Trim(),
+            Description = request.Description?.Trim(),
+            RequiresExpiryDate = request.RequiresExpiryDate
+        };
         _db.Categories.Add(entity);
         await _db.SaveChangesAsync();
         return Ok(entity);
@@ -63,6 +68,7 @@ public class CategoriesController : ControllerBase
 
         entity.Name = request.Name.Trim();
         entity.Description = request.Description?.Trim();
+        entity.RequiresExpiryDate = request.RequiresExpiryDate;
         await _db.SaveChangesAsync();
         return Ok(entity);
     }

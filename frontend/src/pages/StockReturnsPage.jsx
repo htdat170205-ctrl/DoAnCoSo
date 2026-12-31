@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Tabs, Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, Alert, Radio, DatePicker, message, Typography } from 'antd';
-import { PlusOutlined, DeleteOutlined, DollarOutlined } from '@ant-design/icons';
+import { useEffect, useMemo, useState } from 'react';
+import { Tabs, Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, Alert, Radio, DatePicker, Switch, Divider, message, Typography } from 'antd';
+import { PlusOutlined, DollarOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS, matchesSearch } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -40,7 +41,13 @@ export default function StockReturnsPage() {
   const [form] = Form.useForm();
   const [refundForm] = Form.useForm();
 
-  const watchedDetails = Form.useWatch('details', form) || [];
+  // Keyed by inventoryBatchId so search/paging preserves entered return quantities
+  const [entries, setEntries] = useState({});
+  const [itemSearch, setItemSearch] = useState('');
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(5);
+
   const watchedRefundMode = Form.useWatch('refundMode', form) || 'none';
 
   const loadOptions = async () => {
@@ -75,11 +82,22 @@ export default function StockReturnsPage() {
   useEffect(() => { loadOptions(); }, []);
   useEffect(() => { loadList(); }, [activeTab, page, pageSize, refundPage, refundPageSize, appliedSearch]);
 
+  const updateEntry = (batchId, patch) => {
+    setEntries((prev) => ({
+      ...prev,
+      [batchId]: { ...(prev[batchId] || {}), ...patch },
+    }));
+  };
+
   const openModal = (type) => {
     setModal({ open: true, type });
     setSelectedDoc(null);
+    setEntries({});
+    setItemSearch('');
+    setOnlySelected(false);
+    setTablePage(1);
     form.resetFields();
-    form.setFieldsValue({ details: [{ quantity: 1, unitPrice: 0 }], refundMode: 'none', refundMethod: 'Cash' });
+    form.setFieldsValue({ refundMode: 'pending', refundMethod: 'Cash' });
   };
 
   const openRefundModal = (record) => {
@@ -88,13 +106,53 @@ export default function StockReturnsPage() {
     refundForm.setFieldsValue({ paymentMethod: 'Cash', refundDate: dayjs(), note: '' });
   };
 
+  const docDetails = selectedDoc?.details || [];
+
+  const selectedLines = useMemo(() => {
+    return docDetails
+      .map((d) => ({ detail: d, entry: entries[d.inventoryBatchId] }))
+      .filter(({ entry }) => entry && Number(entry.quantity) > 0);
+  }, [docDetails, entries]);
+
+  const filteredDocDetails = useMemo(() => {
+    return docDetails.filter((d) => {
+      if (onlySelected && !(entries[d.inventoryBatchId] && Number(entries[d.inventoryBatchId].quantity) > 0)) return false;
+      if (!itemSearch.trim()) return true;
+      return matchesSearch(`${d.productSku || ''} ${d.productName} ${d.batchCode}`, itemSearch);
+    });
+  }, [docDetails, entries, onlySelected, itemSearch]);
+
+  const estimatedReturnTotal = useMemo(() => {
+    return selectedLines.reduce((sum, { detail, entry }) => {
+      const origPrice = modal.type === 'SalesReturn' ? detail.unitPrice : detail.importPrice;
+      const price = entry.unitPrice != null ? Number(entry.unitPrice) : Number(origPrice || 0);
+      return sum + Number(entry.quantity || 0) * price;
+    }, 0);
+  }, [selectedLines, modal.type]);
+
+  const selectedRemainingDebt = Number(selectedDoc?.remainingDebt || 0);
+  const selectedMaxRefundable = Math.max(0, Number(selectedDoc?.paidAmount || 0) - Number(selectedDoc?.refundedAmount || 0));
+  const estimatedExcessRefund = Math.max(0, estimatedReturnTotal - selectedRemainingDebt);
+
   const handleSubmit = async (values) => {
     try {
+      if (selectedLines.length === 0) {
+        message.error('Vui lòng nhập số lượng trả (> 0) cho ít nhất 1 lô hàng.');
+        return;
+      }
+      const details = selectedLines.map(({ detail, entry }) => {
+        const origPrice = modal.type === 'SalesReturn' ? detail.unitPrice : detail.importPrice;
+        return {
+          inventoryBatchId: detail.inventoryBatchId,
+          quantity: Number(entry.quantity),
+          unitPrice: entry.unitPrice != null ? Number(entry.unitPrice) : Number(origPrice || 0),
+        };
+      });
       const payload = {
         reason: values.reason,
-        details: values.details,
-        allowRefund: values.refundMode === 'pending' || values.refundMode === 'immediate',
-        refundMethod: values.refundMode === 'immediate' ? (values.refundMethod || 'Cash') : null,
+        details,
+        allowRefund: estimatedExcessRefund > 0 && (values.refundMode === 'pending' || values.refundMode === 'immediate'),
+        refundMethod: estimatedExcessRefund > 0 && values.refundMode === 'immediate' ? (values.refundMethod || 'Cash') : null,
         refundNote: values.refundNote || null,
       };
       if (modal.type === 'SalesReturn') {
@@ -106,6 +164,7 @@ export default function StockReturnsPage() {
       }
       message.success('Lập phiếu hoàn trả thành công!');
       setModal({ ...modal, open: false });
+      setEntries({});
       loadData();
     } catch (err) {
       message.error(err.response?.data?.message || 'Lỗi hoàn trả hàng');
@@ -127,18 +186,6 @@ export default function StockReturnsPage() {
       message.error(err.response?.data?.message || 'Lỗi lập phiếu hoàn tiền');
     }
   };
-
-  const docDetails = selectedDoc?.details || [];
-  const estimatedReturnTotal = watchedDetails.reduce((sum, line) => {
-    const qty = Number(line?.quantity || 0);
-    const orig = docDetails.find((d) => d.inventoryBatchId === line?.inventoryBatchId);
-    const origPrice = modal.type === 'SalesReturn' ? orig?.unitPrice : orig?.importPrice;
-    const price = Number(line?.unitPrice || origPrice || 0);
-    return sum + qty * price;
-  }, 0);
-  const selectedRemainingDebt = Number(selectedDoc?.remainingDebt || 0);
-  const selectedMaxRefundable = Math.max(0, Number(selectedDoc?.paidAmount || 0) - Number(selectedDoc?.refundedAmount || 0));
-  const estimatedExcessRefund = Math.max(0, estimatedReturnTotal - selectedRemainingDebt);
 
   const renderReturnsTable = () => (
     <Table
@@ -260,36 +307,36 @@ export default function StockReturnsPage() {
         open={modal.open}
         onCancel={() => setModal({ ...modal, open: false })}
         onOk={() => form.submit()}
-        width={820}
-        okText="Xác nhận hoàn trả"
+        width={980}
+        okText={`Xác nhận hoàn trả (${selectedLines.length} lô)`}
         cancelText="Hủy"
       >
         <Form form={form} layout="vertical" onFinish={handleSubmit}>
           {modal.type === 'SalesReturn' ? (
-            <Form.Item name="stockOutId" label="Chọn phiếu xuất bán" rules={[{ required: true }]}>
+            <Form.Item name="stockOutId" label="Chọn phiếu xuất bán" rules={[{ required: true, message: 'Chọn phiếu xuất bán' }]}>
               <Select
-                showSearch
-                optionFilterProp="label"
-                placeholder="Chọn phiếu xuất"
+                {...SEARCHABLE_SELECT_PROPS}
+                placeholder="Tìm và chọn phiếu xuất"
                 options={stockOuts.map((s) => ({ value: s.id, label: `${s.code} - ${s.customerName} (${dayjs(s.exportDate).format('DD/MM/YYYY')})` }))}
                 onChange={(id) => {
                   const doc = stockOuts.find((s) => s.id === id);
                   setSelectedDoc(doc || null);
-                  form.setFieldsValue({ details: [{ quantity: 1, unitPrice: 0 }] });
+                  setEntries({});
+                  setTablePage(1);
                 }}
               />
             </Form.Item>
           ) : (
-            <Form.Item name="stockInId" label="Chọn phiếu nhập kho" rules={[{ required: true }]}>
+            <Form.Item name="stockInId" label="Chọn phiếu nhập kho" rules={[{ required: true, message: 'Chọn phiếu nhập kho' }]}>
               <Select
-                showSearch
-                optionFilterProp="label"
-                placeholder="Chọn phiếu nhập"
+                {...SEARCHABLE_SELECT_PROPS}
+                placeholder="Tìm và chọn phiếu nhập"
                 options={stockIns.map((s) => ({ value: s.id, label: `${s.code} - ${s.supplierName} (${dayjs(s.importDate).format('DD/MM/YYYY')})` }))}
                 onChange={(id) => {
                   const doc = stockIns.find((s) => s.id === id);
                   setSelectedDoc(doc || null);
-                  form.setFieldsValue({ details: [{ quantity: 1, unitPrice: 0 }] });
+                  setEntries({});
+                  setTablePage(1);
                 }}
               />
             </Form.Item>
@@ -314,41 +361,103 @@ export default function StockReturnsPage() {
 
           <Form.Item name="reason" label="Lý do hoàn trả"><Input placeholder="Hàng lỗi, rách bao bì, giao nhầm..." /></Form.Item>
 
-          <Form.List name="details">
-            {(fields, { add, remove }) => (
-              <>
-                {fields.map(({ key, name, ...restField }) => (
-                  <Space key={key} style={{ display: 'flex', marginBottom: 8 }} align="baseline">
-                    <Form.Item {...restField} name={[name, 'inventoryBatchId']} rules={[{ required: true, message: 'Chọn lô hàng' }]} style={{ width: 420 }}>
-                      <Select
-                        placeholder={selectedDoc ? 'Chọn lô hàng cần trả' : 'Chọn phiếu chứng từ trước'}
-                        disabled={!selectedDoc}
-                        options={docDetails.map((d) => ({
-                          value: d.inventoryBatchId,
-                          label: `${d.productName} | Lô: ${d.batchCode} | SL gốc: ${d.quantity} | Giá: ${formatCurrency(modal.type === 'SalesReturn' ? d.unitPrice : d.importPrice)}`,
-                        }))}
-                        onChange={(bid) => {
-                          const detail = docDetails.find((d) => d.inventoryBatchId === bid);
-                          if (detail) {
-                            const price = modal.type === 'SalesReturn' ? detail.unitPrice : detail.importPrice;
-                            form.setFieldValue(['details', name, 'unitPrice'], price);
-                          }
-                        }}
-                      />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'quantity']} rules={[{ required: true }]}>
-                      <InputNumber min={0.01} placeholder="SL trả" style={{ width: 100 }} />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'unitPrice']}>
-                      <InputNumber min={0} placeholder="Đơn giá gốc" style={{ width: 140 }} />
-                    </Form.Item>
-                    {fields.length > 1 && <Button danger icon={<DeleteOutlined />} onClick={() => remove(name)} />}
+          <Divider orientation="left" style={{ margin: '8px 0 12px' }}>Bảng lô hàng hoàn trả (chỉ lưu dòng SL trả &gt; 0)</Divider>
+
+          {!selectedDoc ? (
+            <Alert type="info" showIcon message="Vui lòng chọn chứng từ gốc trước để hiển thị danh sách lô hàng." style={{ marginBottom: 12 }} />
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                <Space wrap>
+                  <Input.Search
+                    placeholder="Tìm theo sản phẩm, mã lô..."
+                    value={itemSearch}
+                    onChange={(e) => { setItemSearch(e.target.value); setTablePage(1); }}
+                    style={{ width: 280 }}
+                    allowClear
+                  />
+                  <Space size={6}>
+                    <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
+                    <span>Chỉ xem dòng đã nhập ({selectedLines.length})</span>
                   </Space>
-                ))}
-                <Button type="dashed" onClick={() => add({ quantity: 1, unitPrice: 0 })} block icon={<PlusOutlined />}>Thêm dòng trả</Button>
-              </>
-            )}
-          </Form.List>
+                </Space>
+                <Tag color="volcano">Tổng tiền trả: <b>{formatCurrency(estimatedReturnTotal)}</b></Tag>
+              </div>
+
+              <Table
+                dataSource={filteredDocDetails}
+                rowKey="inventoryBatchId"
+                size="small"
+                pagination={{
+                  current: tablePage,
+                  pageSize: tablePageSize,
+                  showSizeChanger: true,
+                  pageSizeOptions: ['5', '10', '20'],
+                  onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
+                }}
+                columns={[
+                  { title: 'SKU', dataIndex: 'productSku', width: 85 },
+                  { title: 'Sản phẩm', dataIndex: 'productName' },
+                  { title: 'Mã lô', dataIndex: 'batchCode', width: 155 },
+                  { title: 'SL gốc', dataIndex: 'quantity', align: 'right', width: 80 },
+                  {
+                    title: 'Đơn giá gốc',
+                    align: 'right',
+                    width: 115,
+                    render: (_, d) => formatCurrency(modal.type === 'SalesReturn' ? d.unitPrice : d.importPrice),
+                  },
+                  {
+                    title: 'SL trả',
+                    width: 95,
+                    render: (_, d) => {
+                      const origPrice = modal.type === 'SalesReturn' ? d.unitPrice : d.importPrice;
+                      return (
+                        <InputNumber
+                          size="small"
+                          min={0}
+                          max={d.quantity}
+                          style={{ width: '100%' }}
+                          placeholder="0"
+                          value={entries[d.inventoryBatchId]?.quantity ?? null}
+                          onChange={(v) => updateEntry(d.inventoryBatchId, {
+                            quantity: v,
+                            unitPrice: entries[d.inventoryBatchId]?.unitPrice ?? origPrice,
+                          })}
+                        />
+                      );
+                    },
+                  },
+                  {
+                    title: 'Đơn giá trả (VNĐ)',
+                    width: 130,
+                    render: (_, d) => {
+                      const origPrice = modal.type === 'SalesReturn' ? d.unitPrice : d.importPrice;
+                      return (
+                        <InputNumber
+                          size="small"
+                          min={0}
+                          style={{ width: '100%' }}
+                          value={entries[d.inventoryBatchId]?.unitPrice ?? origPrice}
+                          onChange={(v) => updateEntry(d.inventoryBatchId, { unitPrice: v })}
+                        />
+                      );
+                    },
+                  },
+                  {
+                    title: 'Thành tiền',
+                    align: 'right',
+                    width: 115,
+                    render: (_, d) => {
+                      const e = entries[d.inventoryBatchId];
+                      const origPrice = modal.type === 'SalesReturn' ? d.unitPrice : d.importPrice;
+                      const amt = Number(e?.quantity || 0) * Number(e?.unitPrice ?? origPrice ?? 0);
+                      return amt > 0 ? <b>{formatCurrency(amt)}</b> : '—';
+                    },
+                  },
+                ]}
+              />
+            </>
+          )}
 
           {selectedDoc && estimatedExcessRefund > 0 && (
             <div style={{ marginTop: 16, padding: 12, background: '#fff7e6', border: '1px solid #ffd591', borderRadius: 6 }}>
@@ -365,7 +474,7 @@ export default function StockReturnsPage() {
               {watchedRefundMode === 'immediate' && canImmediateRefund && (
                 <Space style={{ width: '100%' }} wrap>
                   <Form.Item name="refundMethod" label="Phương thức hoàn tiền" rules={[{ required: true }]} style={{ width: 200, marginBottom: 0 }}>
-                    <Select options={[
+                    <Select {...SEARCHABLE_SELECT_PROPS} options={[
                       { value: 'Cash', label: 'Tiền mặt' },
                       { value: 'BankTransfer', label: 'Chuyển khoản' },
                     ]} />
@@ -396,13 +505,13 @@ export default function StockReturnsPage() {
               message={`Số tiền hoàn: ${formatCurrency(refundTarget.refundAmount)} (${refundTarget.returnType === 'SalesReturn' ? 'Hoàn trả cho KH' : 'Nhận hoàn từ NCC'} ${refundTarget.partnerName})`}
             />
             <Form.Item name="paymentMethod" label="Phương thức thanh toán" rules={[{ required: true }]}>
-              <Select options={[
+              <Select {...SEARCHABLE_SELECT_PROPS} options={[
                 { value: 'Cash', label: 'Tiền mặt' },
                 { value: 'BankTransfer', label: 'Chuyển khoản' },
               ]} />
             </Form.Item>
             <Form.Item name="refundDate" label="Ngày hoàn tiền">
-              <DatePicker showTime style={{ width: '100%' }} />
+              <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
             </Form.Item>
             <Form.Item name="note" label="Ghi chú">
               <Input.TextArea rows={2} />

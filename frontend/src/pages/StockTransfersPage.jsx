@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, Popconfirm, message, Typography, Divider } from 'antd';
-import { PlusOutlined, DeleteOutlined, SwapOutlined, CheckOutlined, StopOutlined } from '@ant-design/icons';
+import { useEffect, useMemo, useState } from 'react';
+import { Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, Popconfirm, Switch, Alert, message, Typography, Divider } from 'antd';
+import { PlusOutlined, SwapOutlined, CheckOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS, matchesSearch, renderRemainingLifeTag } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -31,6 +32,13 @@ export default function StockTransfersPage() {
   const [form] = Form.useForm();
   const [cancelForm] = Form.useForm();
 
+  // Keyed by batchId so search/paging preserves entered quantities
+  const [entries, setEntries] = useState({});
+  const [itemSearch, setItemSearch] = useState('');
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(5);
+
   const loadOptions = async () => {
     const [wRes, bRes] = await Promise.all([
       client.get('/warehouses/options'),
@@ -55,14 +63,54 @@ export default function StockTransfersPage() {
   useEffect(() => { loadOptions(); }, []);
   useEffect(() => { loadList(); }, [page, pageSize, appliedSearch, statusFilter]);
 
-  const srcBatches = batches.filter((b) => !sourceWarehouseId || b.warehouseId === sourceWarehouseId);
+  const srcBatches = useMemo(
+    () => batches.filter((b) => sourceWarehouseId && b.warehouseId === sourceWarehouseId && (b.availableQuantity ?? b.remainingQuantity) > 0),
+    [batches, sourceWarehouseId],
+  );
+
+  const selectedBatches = useMemo(
+    () => srcBatches.map((b) => ({ batch: b, qty: entries[b.id] })).filter(({ qty }) => Number(qty) > 0),
+    [srcBatches, entries],
+  );
+
+  const filteredBatches = useMemo(() => {
+    return srcBatches.filter((b) => {
+      if (onlySelected && !(Number(entries[b.id]) > 0)) return false;
+      if (!itemSearch.trim()) return true;
+      return matchesSearch(`${b.productSku || ''} ${b.productName} ${b.batchCode} ${b.barcode}`, itemSearch);
+    });
+  }, [srcBatches, entries, onlySelected, itemSearch]);
+
+  const openCreateModal = () => {
+    setSourceWarehouseId(null);
+    setEntries({});
+    setItemSearch('');
+    setOnlySelected(false);
+    setTablePage(1);
+    form.resetFields();
+    setModalOpen(true);
+  };
 
   const handleCreate = async (values) => {
     try {
-      await client.post('/stocktransfers', values);
+      if (selectedBatches.length === 0) {
+        message.error('Vui lòng nhập số lượng chuyển (> 0) cho ít nhất 1 lô hàng.');
+        return;
+      }
+      const payload = {
+        sourceWarehouseId: values.sourceWarehouseId,
+        destinationWarehouseId: values.destinationWarehouseId,
+        note: values.note,
+        details: selectedBatches.map(({ batch, qty }) => ({
+          inventoryBatchId: batch.id,
+          quantity: Number(qty),
+        })),
+      };
+      await client.post('/stocktransfers', payload);
       message.success('Đã lập phiếu chuyển kho (Đang chuyển) và trừ tồn kho nguồn!');
       setModalOpen(false);
       form.resetFields();
+      setEntries({});
       loadData();
     } catch (err) {
       message.error(err.response?.data?.message || 'Lỗi chuyển kho');
@@ -105,6 +153,7 @@ export default function StockTransfersPage() {
             allowClear
           />
           <Select
+            {...SEARCHABLE_SELECT_PROPS}
             placeholder="Tất cả trạng thái"
             allowClear
             style={{ width: 160 }}
@@ -117,11 +166,7 @@ export default function StockTransfersPage() {
             ]}
           />
           {canOperate && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-              setSourceWarehouseId(null);
-              form.setFieldsValue({ details: [{ quantity: 1 }] });
-              setModalOpen(true);
-            }}>Lập phiếu chuyển kho</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>Lập phiếu chuyển kho</Button>
           )}
         </Space>
       </div>
@@ -200,51 +245,121 @@ export default function StockTransfersPage() {
         ]}
       />
 
-      <Modal title="Lập Phiếu Chuyển Kho Nội Bộ" open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()} width={760} okText="Xuất chuyển kho" cancelText="Hủy">
+      <Modal
+        title="Lập Phiếu Chuyển Kho Nội Bộ (Nhập SL trực tiếp trên bảng — chỉ lưu dòng SL > 0)"
+        open={modalOpen}
+        onCancel={() => setModalOpen(false)}
+        onOk={() => form.submit()}
+        width={960}
+        okText={`Xuất chuyển kho (${selectedBatches.length} lô)`}
+        cancelText="Hủy"
+      >
         <div style={{ marginBottom: 12, color: '#8c8c8c', fontSize: 12 }}>
           Ngày chuyển kho tự động lấy theo giờ máy chủ. Khi tạo phiếu, tồn kho nguồn sẽ giảm và chuyển sang trạng thái Đang chuyển cho đến khi kho đích xác nhận nhận hàng.
         </div>
         <Form form={form} layout="vertical" onFinish={handleCreate}>
           <Space style={{ width: '100%' }} size="middle" wrap>
-            <Form.Item name="sourceWarehouseId" label="Kho xuất đi" rules={[{ required: true }]} style={{ width: 230 }}>
-              <Select options={warehouses.map((w) => ({ value: w.id, label: w.name }))} onChange={setSourceWarehouseId} />
+            <Form.Item name="sourceWarehouseId" label="Kho xuất đi" rules={[{ required: true, message: 'Chọn kho xuất đi' }]} style={{ width: 250 }}>
+              <Select
+                {...SEARCHABLE_SELECT_PROPS}
+                placeholder="Chọn kho xuất đi"
+                options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
+                onChange={(val) => { setSourceWarehouseId(val); setEntries({}); setTablePage(1); }}
+              />
             </Form.Item>
-            <Form.Item name="destinationWarehouseId" label="Kho nhận đến" rules={[{ required: true }]} style={{ width: 230 }}>
-              <Select options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
+            <Form.Item name="destinationWarehouseId" label="Kho nhận đến" rules={[{ required: true, message: 'Chọn kho nhận đến' }]} style={{ width: 250 }}>
+              <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Chọn kho nhận đến" options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
             </Form.Item>
-            <Form.Item name="note" label="Ghi chú" style={{ width: 220 }}>
-              <Input />
+            <Form.Item name="note" label="Ghi chú" style={{ width: 340 }}>
+              <Input placeholder="Ghi chú phiếu chuyển kho..." />
             </Form.Item>
           </Space>
 
-          <Divider orientation="left">Danh sách lô hàng chuyển</Divider>
-          <Form.List name="details">
-            {(fields, { add, remove }) => (
-              <>
-                {fields.map(({ key, name, ...restField }) => (
-                  <Space key={key} style={{ display: 'flex', marginBottom: 8 }} align="baseline">
-                    <Form.Item {...restField} name={[name, 'inventoryBatchId']} rules={[{ required: true, message: 'Chọn lô hàng' }]} style={{ width: 480 }}>
-                      <Select
-                        showSearch
-                        optionFilterProp="label"
-                        placeholder={sourceWarehouseId ? 'Chọn lô hàng / mã vạch' : 'Chọn kho xuất trước'}
-                        disabled={!sourceWarehouseId}
-                        options={srcBatches.map((b) => ({
-                          value: b.id,
-                          label: `${b.productName} | Lô: ${b.batchCode} | BC: ${b.barcode} | Tồn: ${b.remainingQuantity}`,
-                        }))}
-                      />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'quantity']} rules={[{ required: true }]}>
-                      <InputNumber min={1} placeholder="SL chuyển" style={{ width: 120 }} />
-                    </Form.Item>
-                    {fields.length > 1 && <Button danger icon={<DeleteOutlined />} onClick={() => remove(name)} />}
+          <Divider orientation="left" style={{ margin: '8px 0 12px' }}>Danh sách lô hàng tại kho nguồn</Divider>
+
+          {!sourceWarehouseId ? (
+            <Alert type="info" showIcon message="Vui lòng chọn Kho xuất đi trước để hiển thị danh sách lô hàng khả dụng." />
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                <Space wrap>
+                  <Input.Search
+                    placeholder="Tìm theo sản phẩm, mã lô, mã vạch..."
+                    value={itemSearch}
+                    onChange={(e) => { setItemSearch(e.target.value); setTablePage(1); }}
+                    style={{ width: 300 }}
+                    allowClear
+                  />
+                  <Space size={6}>
+                    <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
+                    <span>Chỉ xem lô đã nhập ({selectedBatches.length})</span>
                   </Space>
-                ))}
-                <Button type="dashed" onClick={() => add({ quantity: 1 })} block icon={<PlusOutlined />}>Thêm lô hàng</Button>
-              </>
-            )}
-          </Form.List>
+                </Space>
+                <Tag color="blue">Đã chọn: <b>{selectedBatches.length}</b> lô</Tag>
+              </div>
+
+              <Table
+                dataSource={filteredBatches}
+                rowKey="id"
+                size="small"
+                pagination={{
+                  current: tablePage,
+                  pageSize: tablePageSize,
+                  showSizeChanger: true,
+                  pageSizeOptions: ['5', '10', '20'],
+                  showTotal: (t) => `Tổng ${t} lô khả dụng`,
+                  onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
+                }}
+                columns={[
+                  { title: 'Sản phẩm', dataIndex: 'productName' },
+                  {
+                    title: 'Mã lô / Mã vạch',
+                    width: 190,
+                    render: (_, b) => (
+                      <div style={{ fontSize: 12 }}>
+                        <div><b>{b.batchCode}</b></div>
+                        <div style={{ color: '#666' }}>BC: {b.barcode}</div>
+                      </div>
+                    ),
+                  },
+                  {
+                    title: 'Hạn SD / Vòng đời',
+                    width: 145,
+                    render: (_, b) => {
+                      const lifeTag = renderRemainingLifeTag(b.remainingLifePercent, b.isExpired);
+                      return (
+                        <div style={{ fontSize: 12 }}>
+                          <div>{b.expiryDate ? dayjs(b.expiryDate).format('DD/MM/YYYY') : 'Không HSD'}</div>
+                          {lifeTag && <Tag color={lifeTag.color} style={{ fontSize: 11 }}>{lifeTag.text}</Tag>}
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    title: 'Tồn khả dụng',
+                    align: 'right',
+                    width: 110,
+                    render: (_, b) => <Tag color="green">{b.availableQuantity ?? b.remainingQuantity}</Tag>,
+                  },
+                  {
+                    title: 'SL chuyển',
+                    width: 120,
+                    render: (_, b) => (
+                      <InputNumber
+                        size="small"
+                        min={0}
+                        max={b.availableQuantity ?? b.remainingQuantity}
+                        style={{ width: '100%' }}
+                        placeholder="0"
+                        value={entries[b.id] ?? null}
+                        onChange={(v) => setEntries((prev) => ({ ...prev, [b.id]: v }))}
+                      />
+                    ),
+                  },
+                ]}
+              />
+            </>
+          )}
         </Form>
       </Modal>
 

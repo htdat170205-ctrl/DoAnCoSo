@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Table, Button, Modal, Form, Input, Select, Switch, Tag, Space, message, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, KeyOutlined } from '@ant-design/icons';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
+import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -128,7 +129,7 @@ export default function UsersPage() {
           <Form.Item name="fullName" label="Họ và tên" rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="email" label="Email"><Input /></Form.Item>
           <Form.Item name="role" label="Vai trò" rules={[{ required: true }]}>
-            <Select options={[
+            <Select {...SEARCHABLE_SELECT_PROPS} options={[
               { value: 'Admin', label: 'Admin (Quản trị viên)' },
               { value: 'Warehouse', label: 'Warehouse (Thủ kho)' },
               { value: 'Accountant', label: 'Accountant (Kế toán)' },

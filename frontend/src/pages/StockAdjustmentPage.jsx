@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, Popconfirm, message, Typography } from 'antd';
-import { PlusOutlined, DeleteOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
+import { useEffect, useMemo, useState } from 'react';
+import { Table, Button, Modal, Form, Select, InputNumber, Input, Space, Tag, Popconfirm, Switch, Alert, Divider, message, Typography } from 'antd';
+import { PlusOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS, matchesSearch } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -30,6 +31,13 @@ export default function StockAdjustmentPage() {
   const [form] = Form.useForm();
   const [rejectForm] = Form.useForm();
 
+  // Keyed by batchId -> actualQuantity (null/undefined means not counted/skipped; 0 IS counted!)
+  const [entries, setEntries] = useState({});
+  const [itemSearch, setItemSearch] = useState('');
+  const [onlyEntered, setOnlyEntered] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(5);
+
   const loadOptions = async () => {
     const [wRes, bRes] = await Promise.all([
       client.get('/warehouses/options'),
@@ -54,14 +62,55 @@ export default function StockAdjustmentPage() {
   useEffect(() => { loadOptions(); }, []);
   useEffect(() => { loadList(); }, [page, pageSize, appliedSearch, statusFilter]);
 
-  const warehouseBatches = batches.filter((b) => !selectedWarehouseId || b.warehouseId === selectedWarehouseId);
+  const warehouseBatches = useMemo(
+    () => batches.filter((b) => selectedWarehouseId && b.warehouseId === selectedWarehouseId),
+    [batches, selectedWarehouseId],
+  );
+
+  const isEntered = (val) => val !== undefined && val !== null && val !== '';
+
+  const enteredBatches = useMemo(
+    () => warehouseBatches.map((b) => ({ batch: b, actual: entries[b.id] })).filter(({ actual }) => isEntered(actual)),
+    [warehouseBatches, entries],
+  );
+
+  const filteredBatches = useMemo(() => {
+    return warehouseBatches.filter((b) => {
+      if (onlyEntered && !isEntered(entries[b.id])) return false;
+      if (!itemSearch.trim()) return true;
+      return matchesSearch(`${b.productSku || ''} ${b.productName} ${b.batchCode} ${b.barcode}`, itemSearch);
+    });
+  }, [warehouseBatches, entries, onlyEntered, itemSearch]);
+
+  const openCreateModal = () => {
+    setSelectedWarehouseId(null);
+    setEntries({});
+    setItemSearch('');
+    setOnlyEntered(false);
+    setTablePage(1);
+    form.resetFields();
+    setModalOpen(true);
+  };
 
   const handleCreate = async (values) => {
     try {
-      await client.post('/stockadjustments', values);
+      if (enteredBatches.length === 0) {
+        message.error('Vui lòng nhập tồn thực tế cho ít nhất 1 lô hàng.');
+        return;
+      }
+      const payload = {
+        warehouseId: values.warehouseId,
+        reason: values.reason,
+        details: enteredBatches.map(({ batch, actual }) => ({
+          inventoryBatchId: batch.id,
+          actualQuantity: Number(actual),
+        })),
+      };
+      await client.post('/stockadjustments', payload);
       message.success('Đã lập phiếu kiểm kê chờ duyệt!');
       setModalOpen(false);
       form.resetFields();
+      setEntries({});
       loadData();
     } catch (err) {
       message.error(err.response?.data?.message || 'Lỗi kiểm kê');
@@ -104,6 +153,7 @@ export default function StockAdjustmentPage() {
             allowClear
           />
           <Select
+            {...SEARCHABLE_SELECT_PROPS}
             placeholder="Tất cả trạng thái"
             allowClear
             style={{ width: 160 }}
@@ -116,11 +166,7 @@ export default function StockAdjustmentPage() {
             ]}
           />
           {hasRole('Admin', 'Warehouse') && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-              setSelectedWarehouseId(null);
-              form.setFieldsValue({ details: [{ actualQuantity: 0 }] });
-              setModalOpen(true);
-            }}>Lập phiếu kiểm kê</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>Lập phiếu kiểm kê</Button>
           )}
         </Space>
       </div>
@@ -203,44 +249,114 @@ export default function StockAdjustmentPage() {
         ]}
       />
 
-      <Modal title="Phiếu Kiểm kê & Điều chỉnh theo Lô (Chờ duyệt)" open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()} width={760} okText="Gửi chờ duyệt" cancelText="Hủy">
+      <Modal
+        title="Phiếu Kiểm kê & Điều chỉnh theo Lô (Chờ duyệt — chỉ lưu dòng đã nhập tồn thực tế)"
+        open={modalOpen}
+        onCancel={() => setModalOpen(false)}
+        onOk={() => form.submit()}
+        width={980}
+        okText={`Gửi chờ duyệt (${enteredBatches.length} lô)`}
+        cancelText="Hủy"
+      >
         <Form form={form} layout="vertical" onFinish={handleCreate}>
-          <Space style={{ width: '100%' }} size="middle">
-            <Form.Item name="warehouseId" label="Kho kiểm kê" rules={[{ required: true, message: 'Chọn kho kiểm kê' }]} style={{ width: 240 }}>
-              <Select options={warehouses.map((w) => ({ value: w.id, label: w.name }))} onChange={setSelectedWarehouseId} />
+          <Space style={{ width: '100%' }} size="middle" wrap>
+            <Form.Item name="warehouseId" label="Kho kiểm kê" rules={[{ required: true, message: 'Chọn kho kiểm kê' }]} style={{ width: 250 }}>
+              <Select
+                {...SEARCHABLE_SELECT_PROPS}
+                placeholder="Chọn kho kiểm kê"
+                options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
+                onChange={(val) => { setSelectedWarehouseId(val); setEntries({}); setTablePage(1); }}
+              />
             </Form.Item>
-            <Form.Item name="reason" label="Lý do kiểm kê" rules={[{ required: true, whitespace: true, message: 'Vui lòng nhập lý do kiểm kê' }]} style={{ width: 440 }}>
+            <Form.Item name="reason" label="Lý do kiểm kê" rules={[{ required: true, whitespace: true, message: 'Vui lòng nhập lý do kiểm kê' }]} style={{ width: 600 }}>
               <Input placeholder="Kiểm kê định kỳ / hao hụt / hư hỏng..." />
             </Form.Item>
           </Space>
 
-          <Form.List name="details">
-            {(fields, { add, remove }) => (
-              <>
-                {fields.map(({ key, name, ...restField }) => (
-                  <Space key={key} style={{ display: 'flex', marginBottom: 8 }} align="baseline">
-                    <Form.Item {...restField} name={[name, 'inventoryBatchId']} rules={[{ required: true, message: 'Chọn lô hàng' }]} style={{ width: 460 }}>
-                      <Select
-                        showSearch
-                        optionFilterProp="label"
-                        placeholder={selectedWarehouseId ? 'Chọn lô hàng' : 'Chọn kho trước'}
-                        disabled={!selectedWarehouseId}
-                        options={warehouseBatches.map((b) => ({
-                          value: b.id,
-                          label: `${b.productName} | Lô: ${b.batchCode} | Tồn HT: ${b.remainingQuantity}`,
-                        }))}
-                      />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'actualQuantity']} rules={[{ required: true, message: 'Nhập SL thực tế' }]}>
-                      <InputNumber min={0} placeholder="SL thực tế" style={{ width: 150 }} />
-                    </Form.Item>
-                    {fields.length > 1 && <Button danger icon={<DeleteOutlined />} onClick={() => remove(name)} />}
+          <Divider orientation="left" style={{ margin: '8px 0 12px' }}>Bảng nhập tồn thực tế theo lô</Divider>
+
+          {!selectedWarehouseId ? (
+            <Alert type="info" showIcon message="Vui lòng chọn Kho kiểm kê trước để hiển thị danh sách lô hàng." />
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                <Space wrap>
+                  <Input.Search
+                    placeholder="Tìm theo sản phẩm, mã lô, mã vạch..."
+                    value={itemSearch}
+                    onChange={(e) => { setItemSearch(e.target.value); setTablePage(1); }}
+                    style={{ width: 300 }}
+                    allowClear
+                  />
+                  <Space size={6}>
+                    <Switch checked={onlyEntered} onChange={(v) => { setOnlyEntered(v); setTablePage(1); }} />
+                    <span>Chỉ xem lô đã nhập ({enteredBatches.length})</span>
                   </Space>
-                ))}
-                <Button type="dashed" onClick={() => add({ actualQuantity: 0 })} block icon={<PlusOutlined />}>Thêm lô kiểm kê</Button>
-              </>
-            )}
-          </Form.List>
+                </Space>
+                <Tag color="blue">Đã nhập kiểm kê: <b>{enteredBatches.length}</b> lô</Tag>
+              </div>
+
+              <Table
+                dataSource={filteredBatches}
+                rowKey="id"
+                size="small"
+                pagination={{
+                  current: tablePage,
+                  pageSize: tablePageSize,
+                  showSizeChanger: true,
+                  pageSizeOptions: ['5', '10', '20'],
+                  showTotal: (t) => `Tổng ${t} lô trong kho`,
+                  onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
+                }}
+                columns={[
+                  { title: 'Sản phẩm', dataIndex: 'productName' },
+                  {
+                    title: 'Mã lô / Mã vạch',
+                    width: 190,
+                    render: (_, b) => (
+                      <div style={{ fontSize: 12 }}>
+                        <div><b>{b.batchCode}</b></div>
+                        <div style={{ color: '#666' }}>BC: {b.barcode}</div>
+                      </div>
+                    ),
+                  },
+                  { title: 'Tồn hệ thống', dataIndex: 'remainingQuantity', align: 'right', width: 110 },
+                  {
+                    title: 'Đang giữ chỗ',
+                    dataIndex: 'reservedQuantity',
+                    align: 'right',
+                    width: 105,
+                    render: (v) => v > 0 ? <Tag color="orange">{v}</Tag> : 0,
+                  },
+                  {
+                    title: 'Tồn thực tế',
+                    width: 130,
+                    render: (_, b) => (
+                      <InputNumber
+                        size="small"
+                        min={0}
+                        style={{ width: '100%' }}
+                        placeholder="Bỏ trống nếu không kiểm"
+                        value={isEntered(entries[b.id]) ? entries[b.id] : null}
+                        onChange={(v) => setEntries((prev) => ({ ...prev, [b.id]: v }))}
+                      />
+                    ),
+                  },
+                  {
+                    title: 'Chênh lệch',
+                    align: 'right',
+                    width: 105,
+                    render: (_, b) => {
+                      const val = entries[b.id];
+                      if (!isEntered(val)) return '—';
+                      const diff = Number(val) - Number(b.remainingQuantity);
+                      return <Tag color={diff > 0 ? 'green' : diff < 0 ? 'red' : 'default'}>{diff > 0 ? `+${diff}` : diff}</Tag>;
+                    },
+                  },
+                ]}
+              />
+            </>
+          )}
         </Form>
       </Modal>
 

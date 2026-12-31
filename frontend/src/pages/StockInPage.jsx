@@ -1,11 +1,12 @@
-import UnitSelector, { convertLines } from '../components/UnitSelector';
+import { convertLines, unitFactor } from '../components/UnitSelector';
 import PendingVouchers from '../components/PendingVouchers';
-import { useEffect, useState } from 'react';
-import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, message, Typography, Divider } from 'antd';
-import { PlusOutlined, DeleteOutlined, PrinterOutlined, StopOutlined } from '@ant-design/icons';
+import { useEffect, useMemo, useState } from 'react';
+import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, Switch, Descriptions, message, Typography, Divider } from 'antd';
+import { PlusOutlined, PrinterOutlined, StopOutlined, EyeOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS, matchesSearch } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -27,8 +28,15 @@ export default function StockInPage() {
   const [products, setProducts] = useState([]);
   const [conversions, setConversions] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [detailModal, setDetailModal] = useState(null);
   const [form] = Form.useForm();
-  const detailValues = Form.useWatch('details', { form, preserve: true }) || [];
+
+  // Keyed by productId so search / pagination never discards entered rows
+  const [entries, setEntries] = useState({});
+  const [productSearch, setProductSearch] = useState('');
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(5);
 
   const loadOptions = async () => {
     const [wRes, sRes, pRes, convRes, orderRes] = await Promise.all([
@@ -60,8 +68,132 @@ export default function StockInPage() {
   useEffect(() => { loadOptions(); }, []);
   useEffect(() => { loadList(); }, [page, pageSize, appliedSearch]);
 
+  const updateEntry = (productId, patch) => {
+    setEntries((prev) => ({
+      ...prev,
+      [productId]: { ...(prev[productId] || {}), ...patch },
+    }));
+  };
+
+  const changeEntryUnit = (product, newUnitId) => {
+    setEntries((prev) => {
+      const cur = prev[product.id] || {};
+      const oldFactor = unitFactor(product.id, cur.inputUnitId, conversions);
+      const newFactor = unitFactor(product.id, newUnitId, conversions);
+      const next = { ...cur, inputUnitId: newUnitId };
+      if (cur.importPrice != null) {
+        next.importPrice = Math.round((cur.importPrice / oldFactor) * newFactor * 100) / 100;
+      }
+      if (cur.salePrice != null) {
+        next.salePrice = Math.round((cur.salePrice / oldFactor) * newFactor * 100) / 100;
+      }
+      return { ...prev, [product.id]: next };
+    });
+  };
+
+  const selectedRows = useMemo(() => {
+    return products
+      .map((p) => ({ product: p, entry: entries[p.id] }))
+      .filter(({ entry }) => entry && Number(entry.quantity) > 0);
+  }, [products, entries]);
+
+  const filteredProducts = useMemo(() => {
+    return products.filter((p) => {
+      if (onlySelected && !(entries[p.id] && Number(entries[p.id].quantity) > 0)) return false;
+      if (!productSearch.trim()) return true;
+      return matchesSearch(`${p.sku} ${p.name} ${p.unitName || ''}`, productSearch);
+    });
+  }, [products, entries, onlySelected, productSearch]);
+
+  const totalEstimatedAmount = useMemo(() => {
+    return selectedRows.reduce((sum, { entry }) => sum + Number(entry.quantity || 0) * Number(entry.importPrice || 0), 0);
+  }, [selectedRows]);
+
+  const openCreateModal = () => {
+    form.resetFields();
+    form.setFieldsValue({ importDate: dayjs(), paidAmount: 0 });
+    setEntries({});
+    setProductSearch('');
+    setOnlySelected(false);
+    setTablePage(1);
+    setModalOpen(true);
+  };
+
+  const handleSelectPO = (id) => {
+    const o = orders.find((x) => x.id === id);
+    if (!o) return;
+    form.setFieldsValue({ warehouseId: o.warehouseId, supplierId: o.supplierId });
+    const nextEntries = {};
+    for (const l of o.lines) {
+      const remaining = l.quantity * l.factor - l.receivedBaseQuantity;
+      if (remaining > 0) {
+        nextEntries[l.productId] = {
+          quantity: remaining,
+          importPrice: Math.round((l.unitPrice / l.factor) * 100) / 100,
+          salePrice: 0,
+          barcode: '',
+          inputUnitId: undefined,
+          manufactureDate: null,
+          expiryDate: null,
+        };
+      }
+    }
+    setEntries(nextEntries);
+    setOnlySelected(true);
+    setTablePage(1);
+  };
+
   const handleCreate = async (values) => {
     try {
+      if (selectedRows.length === 0) {
+        message.error('Vui lòng nhập số lượng (> 0) cho ít nhất 1 sản phẩm.');
+        return;
+      }
+
+      const seenBarcodes = new Set();
+      const rawDetails = [];
+      for (const { product, entry } of selectedRows) {
+        const barcode = (entry.barcode || '').trim();
+        if (!barcode) {
+          message.error(`Vui lòng nhập mã vạch lô cho sản phẩm "${product.sku} - ${product.name}".`);
+          return;
+        }
+        const barcodeKey = barcode.toLowerCase();
+        if (seenBarcodes.has(barcodeKey)) {
+          message.error(`Mã vạch "${barcode}" đang bị trùng lặp trong cùng phiếu nhập.`);
+          return;
+        }
+        seenBarcodes.add(barcodeKey);
+
+        if (entry.importPrice == null || Number(entry.importPrice) < 0) {
+          message.error(`Vui lòng nhập giá nhập hợp lệ cho "${product.name}".`);
+          return;
+        }
+        if (entry.salePrice == null || Number(entry.salePrice) < 0) {
+          message.error(`Vui lòng nhập giá bán hợp lệ cho "${product.name}".`);
+          return;
+        }
+        if (product.requiresExpiryDate && !entry.expiryDate) {
+          message.error(`Sản phẩm "${product.name}" thuộc loại bắt buộc nhập hạn sử dụng.`);
+          return;
+        }
+        if (entry.manufactureDate && entry.expiryDate && !entry.expiryDate.isAfter(entry.manufactureDate, 'day')) {
+          message.error(`Hạn sử dụng phải lớn hơn ngày sản xuất cho "${product.name}".`);
+          return;
+        }
+
+        rawDetails.push({
+          productId: product.id,
+          barcode,
+          inputUnitId: entry.inputUnitId,
+          quantity: Number(entry.quantity),
+          importPrice: Number(entry.importPrice),
+          salePrice: Number(entry.salePrice),
+          manufactureDate: entry.manufactureDate ? entry.manufactureDate.toISOString() : null,
+          expiryDate: entry.expiryDate ? entry.expiryDate.toISOString() : null,
+        });
+      }
+
       const payload = {
         purchaseOrderId: values.purchaseOrderId || null,
         warehouseId: values.warehouseId,
@@ -70,16 +202,14 @@ export default function StockInPage() {
         dueDate: values.dueDate ? values.dueDate.toISOString() : null,
         paidAmount: values.paidAmount || 0,
         note: values.note,
-        details: convertLines(values.details, d => d.productId, conversions, ['importPrice', 'salePrice']).map((d) => ({
-          ...d,
-          expiryDate: d.expiryDate ? d.expiryDate.toISOString() : null,
-        })),
+        details: convertLines(rawDetails, (d) => d.productId, conversions, ['importPrice', 'salePrice']),
       };
       await client.post('/stockins', payload);
       message.success('Đã lưu phiếu nhập chờ duyệt.');
-      setDraftVersion(v => v + 1);
+      setDraftVersion((v) => v + 1);
       setModalOpen(false);
       form.resetFields();
+      setEntries({});
       loadData();
     } catch (err) {
       message.error(err.response?.data?.message || err.message || 'Lỗi tạo phiếu nhập');
@@ -110,6 +240,19 @@ export default function StockInPage() {
     }
   };
 
+  const detailColumns = [
+    { title: 'SKU', dataIndex: 'productSku', width: 85 },
+    { title: 'Sản phẩm', dataIndex: 'productName' },
+    { title: 'Mã lô', dataIndex: 'batchCode', width: 155 },
+    { title: 'Mã vạch', dataIndex: 'barcode', width: 135 },
+    { title: 'Ngày SX', dataIndex: 'manufactureDate', width: 100, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
+    { title: 'Hạn SD', dataIndex: 'expiryDate', width: 100, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
+    { title: 'SL', dataIndex: 'quantity', align: 'right', width: 70 },
+    { title: 'Giá nhập', dataIndex: 'importPrice', align: 'right', render: formatCurrency },
+    { title: 'Giá bán lô', dataIndex: 'salePrice', align: 'right', render: formatCurrency },
+    { title: 'Thành tiền', dataIndex: 'totalPrice', align: 'right', render: formatCurrency },
+  ];
+
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
@@ -124,17 +267,14 @@ export default function StockInPage() {
             allowClear
           />
           {canCreate && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => {
-              form.setFieldsValue({ importDate: dayjs(), paidAmount: 0, details: [{ quantity: 1, importPrice: 0, salePrice: 0 }] });
-              setModalOpen(true);
-            }}>Tạo phiếu nhập</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>Tạo phiếu nhập</Button>
           )}
         </Space>
       </div>
 
       <PendingVouchers kind="PN" products={products} warehouses={warehouses} partners={suppliers}
         refreshKey={draftVersion} onChanged={loadData} />
-      <h3>Phiếu đã duyệt và đã hủy</h3>
+      <h3 style={{ marginTop: 16 }}>Phiếu đã duyệt và đã hủy</h3>
       <Table
         dataSource={list}
         rowKey="id"
@@ -146,16 +286,7 @@ export default function StockInPage() {
               rowKey="id"
               pagination={false}
               size="small"
-              columns={[
-                { title: 'SKU', dataIndex: 'productSku', width: 90 },
-                { title: 'Sản phẩm', dataIndex: 'productName' },
-                { title: 'Mã lô', dataIndex: 'batchCode', width: 160 },
-                { title: 'Mã vạch', dataIndex: 'barcode', width: 150 },
-                { title: 'SL', dataIndex: 'quantity', align: 'right' },
-                { title: 'Giá nhập', dataIndex: 'importPrice', align: 'right', render: formatCurrency },
-                { title: 'Giá bán lô', dataIndex: 'salePrice', align: 'right', render: formatCurrency },
-                { title: 'Thành tiền', dataIndex: 'totalPrice', align: 'right', render: formatCurrency },
-              ]}
+              columns={detailColumns}
             />
           ),
         }}
@@ -182,9 +313,10 @@ export default function StockInPage() {
           },
           {
             title: 'Thao tác',
-            width: 120,
+            width: 200,
             render: (_, r) => (
               <Space>
+                <Button size="small" icon={<EyeOutlined />} onClick={() => setDetailModal(r)}>Xem chi tiết</Button>
                 <Button size="small" icon={<PrinterOutlined />} title="In phiếu PDF" onClick={() => handlePrintPdf(r.id, r.code)} />
                 {canCancel && r.status !== 'Cancelled' && (
                   <Popconfirm title="Hủy phiếu nhập này và hoàn tồn kho?" onConfirm={() => handleCancelVoucher(r.id)}>
@@ -197,82 +329,245 @@ export default function StockInPage() {
         ]}
       />
 
-      <Modal title="Lập Phiếu Nhập Kho (Mỗi dòng tạo 1 Lô hàng)" open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()} width={960} okText="Lưu phiếu nhập" cancelText="Hủy">
+      <Modal
+        title={`Chi tiết phiếu nhập ${detailModal?.code || ''}`}
+        open={!!detailModal}
+        onCancel={() => setDetailModal(null)}
+        width={1020}
+        footer={detailModal ? (
+          <Space>
+            <Button icon={<PrinterOutlined />} onClick={() => handlePrintPdf(detailModal.id, detailModal.code)}>In phiếu PDF</Button>
+            <Button type="primary" onClick={() => setDetailModal(null)}>Đóng</Button>
+          </Space>
+        ) : null}
+      >
+        {detailModal && (
+          <>
+            <Descriptions bordered size="small" column={2} style={{ marginBottom: 12 }}>
+              <Descriptions.Item label="Mã phiếu"><b>{detailModal.code}</b></Descriptions.Item>
+              <Descriptions.Item label="Ngày nhập">{dayjs(detailModal.importDate).format('DD/MM/YYYY HH:mm')}</Descriptions.Item>
+              <Descriptions.Item label="Kho nhập">{detailModal.warehouseName}</Descriptions.Item>
+              <Descriptions.Item label="Nhà cung cấp">{detailModal.supplierName}</Descriptions.Item>
+              <Descriptions.Item label="Tổng tiền"><b>{formatCurrency(detailModal.totalAmount)}</b></Descriptions.Item>
+              <Descriptions.Item label="Còn nợ">{formatCurrency(detailModal.remainingDebt)}</Descriptions.Item>
+              <Descriptions.Item label="Ghi chú" span={2}>{detailModal.note || '—'}</Descriptions.Item>
+            </Descriptions>
+            <Table dataSource={detailModal.details} rowKey="id" pagination={false} size="small" columns={detailColumns} scroll={{ x: 880 }} />
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        title="Lập Phiếu Nhập Kho (Nhập số lượng trực tiếp trên bảng — chỉ lưu dòng SL > 0)"
+        open={modalOpen}
+        onCancel={() => setModalOpen(false)}
+        onOk={() => form.submit()}
+        width={1220}
+        okText={`Lưu phiếu nhập (${selectedRows.length} SP)`}
+        cancelText="Hủy"
+      >
         <Form form={form} layout="vertical" onFinish={handleCreate}>
-          <Form.Item name="purchaseOrderId" label="Đơn mua hàng (tùy chọn)">
-            <Select allowClear placeholder="Chọn đơn để nhập theo số lượng còn lại" options={orders.map(o => ({ value: o.id, label: `${o.code} - ${o.supplierName}` }))}
-              onChange={id => {
-                const o = orders.find(x => x.id === id);
-                if (!o) return;
-                form.setFieldsValue({ warehouseId: o.warehouseId, supplierId: o.supplierId,
-                  details: o.lines.map(l => ({ productId: l.productId, quantity: l.quantity * l.factor - l.receivedBaseQuantity,
-                    importPrice: l.unitPrice / l.factor, salePrice: 0 })).filter(l => l.quantity > 0) });
-              }} />
-          </Form.Item>
           <Space style={{ width: '100%' }} size="middle" wrap>
-            <Form.Item name="warehouseId" label="Kho nhập" rules={[{ required: true }]} style={{ width: 220 }}>
-              <Select options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
+            <Form.Item name="purchaseOrderId" label="Đơn mua hàng (tùy chọn)" style={{ width: 280 }}>
+              <Select
+                {...SEARCHABLE_SELECT_PROPS}
+                allowClear
+                placeholder="Chọn đơn để điền sẵn số lượng còn lại"
+                options={orders.map((o) => ({ value: o.id, label: `${o.code} - ${o.supplierName}` }))}
+                onChange={handleSelectPO}
+              />
             </Form.Item>
-            <Form.Item name="supplierId" label="Nhà cung cấp" rules={[{ required: true }]} style={{ width: 280 }}>
-              <Select options={suppliers.map((s) => ({ value: s.id, label: s.name }))} />
+            <Form.Item name="warehouseId" label="Kho nhập" rules={[{ required: true, message: 'Chọn kho nhập' }]} style={{ width: 220 }}>
+              <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Chọn kho nhập" options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
             </Form.Item>
-            <Form.Item name="importDate" label="Ngày nhập" style={{ width: 200 }}>
-              <DatePicker showTime style={{ width: '100%' }} />
+            <Form.Item name="supplierId" label="Nhà cung cấp" rules={[{ required: true, message: 'Chọn nhà cung cấp' }]} style={{ width: 260 }}>
+              <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Chọn nhà cung cấp" options={suppliers.map((s) => ({ value: s.id, label: s.name }))} />
+            </Form.Item>
+            <Form.Item name="importDate" label="Ngày nhập" style={{ width: 190 }}>
+              <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
             </Form.Item>
           </Space>
 
-          <Divider orientation="left">Chi tiết lô hàng nhập</Divider>
-          <Form.List name="details">
-            {(fields, { add, remove }) => (
-              <>
-                {fields.map(({ key, name, ...restField }) => (
-                  <Space key={key} style={{ display: 'flex', marginBottom: 8, flexWrap: 'wrap' }} align="baseline">
-                    <Form.Item {...restField} name={[name, 'productId']} rules={[{ required: true, message: 'Chọn SP' }]} style={{ width: 230 }}>
-                      <Select
-                        placeholder="Chọn sản phẩm"
-                        onChange={() => form.setFieldValue(['details', name, 'inputUnitId'], undefined)}
-                        options={products.map((p) => ({ value: p.id, label: `${p.sku} - ${p.name}` }))}
-                      />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'barcode']} rules={[{ required: true, message: 'Nhập mã vạch' }]} style={{ width: 150 }}>
-                      <Input placeholder="Mã vạch lô" />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'inputUnitId']} hidden><Input /></Form.Item>
-                    <UnitSelector form={form} index={name} productId={detailValues[name]?.productId}
-                      products={products} conversions={conversions} priceFields={['importPrice', 'salePrice']} />
-                    <Form.Item {...restField} name={[name, 'quantity']} rules={[{ required: true }]}>
-                      <InputNumber min={0.01} placeholder="SL" style={{ width: 80 }} />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'importPrice']} rules={[{ required: true }]}>
-                      <InputNumber min={0} placeholder="Giá nhập" style={{ width: 120 }} />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'salePrice']} rules={[{ required: true }]}>
-                      <InputNumber min={0} placeholder="Giá bán" style={{ width: 120 }} />
-                    </Form.Item>
-                    <Form.Item {...restField} name={[name, 'expiryDate']}>
-                      <DatePicker placeholder="Hạn SD" style={{ width: 130 }} />
-                    </Form.Item>
-                    {fields.length > 1 && <Button danger icon={<DeleteOutlined />} onClick={() => remove(name)} />}
-                  </Space>
-                ))}
-                <Button type="dashed" onClick={() => add({ quantity: 1, importPrice: 0, salePrice: 0 })} block icon={<PlusOutlined />}>
-                  Thêm dòng lô hàng
-                </Button>
-              </>
-            )}
-          </Form.List>
+          <Divider orientation="left" style={{ margin: '8px 0 12px' }}>Bảng chọn sản phẩm & thông tin lô nhập</Divider>
 
-          <Space style={{ width: '100%', marginTop: 16 }} size="middle" wrap>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <Space wrap>
+              <Input.Search
+                placeholder="Tìm nhanh sản phẩm (VD: hảo, SP001)..."
+                value={productSearch}
+                onChange={(e) => { setProductSearch(e.target.value); setTablePage(1); }}
+                style={{ width: 300 }}
+                allowClear
+              />
+              <Space size={6}>
+                <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
+                <span>Chỉ xem dòng đã nhập ({selectedRows.length})</span>
+              </Space>
+            </Space>
+            <Space size="middle">
+              <Tag color="blue">Đã chọn: <b>{selectedRows.length}</b> SP</Tag>
+              <Tag color="green">Tổng tiền dự kiến: <b>{formatCurrency(totalEstimatedAmount)}</b></Tag>
+            </Space>
+          </div>
+
+          <Table
+            dataSource={filteredProducts}
+            rowKey="id"
+            size="small"
+            scroll={{ x: 1120 }}
+            pagination={{
+              current: tablePage,
+              pageSize: tablePageSize,
+              showSizeChanger: true,
+              pageSizeOptions: ['5', '10', '20'],
+              showTotal: (t) => `Tổng ${t} sản phẩm (dữ liệu đã nhập được giữ khi tìm kiếm / chuyển trang)`,
+              onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
+            }}
+            rowClassName={(p) => (entries[p.id] && Number(entries[p.id].quantity) > 0 ? 'ant-table-row-selected' : '')}
+            columns={[
+              { title: 'SKU', dataIndex: 'sku', width: 85, fixed: 'left' },
+              {
+                title: 'Sản phẩm',
+                dataIndex: 'name',
+                width: 190,
+                fixed: 'left',
+                render: (name, p) => (
+                  <div>
+                    <div style={{ fontWeight: 500 }}>{name}</div>
+                    {p.requiresExpiryDate && <Tag color="volcano" style={{ fontSize: 11, marginTop: 2 }}>Bắt buộc HSD</Tag>}
+                  </div>
+                ),
+              },
+              {
+                title: 'ĐVT',
+                width: 120,
+                render: (_, p) => {
+                  const alternatives = conversions.filter((c) => c.productId === p.id);
+                  if (!alternatives.length) return <span>{p.unitName}</span>;
+                  const entry = entries[p.id] || {};
+                  return (
+                    <Select
+                      {...SEARCHABLE_SELECT_PROPS}
+                      size="small"
+                      style={{ width: 112 }}
+                      value={entry.inputUnitId || p.unitId}
+                      options={[
+                        { value: p.unitId, label: p.unitName },
+                        ...alternatives.map((c) => ({ value: c.unitId, label: `${c.unitName} ×${c.factor}` })),
+                      ]}
+                      onChange={(uid) => changeEntryUnit(p, uid)}
+                    />
+                  );
+                },
+              },
+              {
+                title: 'SL nhập',
+                width: 90,
+                render: (_, p) => (
+                  <InputNumber
+                    size="small"
+                    min={0}
+                    style={{ width: '100%' }}
+                    placeholder="0"
+                    value={entries[p.id]?.quantity ?? null}
+                    onChange={(v) => updateEntry(p.id, { quantity: v })}
+                  />
+                ),
+              },
+              {
+                title: 'Mã vạch lô (*)',
+                width: 145,
+                render: (_, p) => (
+                  <Input
+                    size="small"
+                    placeholder="Nhập mã vạch"
+                    status={entries[p.id]?.quantity > 0 && !(entries[p.id]?.barcode || '').trim() ? 'error' : undefined}
+                    value={entries[p.id]?.barcode || ''}
+                    onChange={(e) => updateEntry(p.id, { barcode: e.target.value })}
+                  />
+                ),
+              },
+              {
+                title: 'Giá nhập (VNĐ)',
+                width: 115,
+                render: (_, p) => (
+                  <InputNumber
+                    size="small"
+                    min={0}
+                    style={{ width: '100%' }}
+                    placeholder="0"
+                    value={entries[p.id]?.importPrice ?? null}
+                    onChange={(v) => updateEntry(p.id, { importPrice: v })}
+                  />
+                ),
+              },
+              {
+                title: 'Giá bán (VNĐ)',
+                width: 115,
+                render: (_, p) => (
+                  <InputNumber
+                    size="small"
+                    min={0}
+                    style={{ width: '100%' }}
+                    placeholder="0"
+                    value={entries[p.id]?.salePrice ?? null}
+                    onChange={(v) => updateEntry(p.id, { salePrice: v })}
+                  />
+                ),
+              },
+              {
+                title: 'Ngày sản xuất',
+                width: 125,
+                render: (_, p) => (
+                  <DatePicker
+                    size="small"
+                    format="DD/MM/YYYY"
+                    placeholder="Chọn NSX"
+                    style={{ width: '100%' }}
+                    value={entries[p.id]?.manufactureDate || null}
+                    onChange={(d) => updateEntry(p.id, { manufactureDate: d })}
+                  />
+                ),
+              },
+              {
+                title: 'Hạn sử dụng',
+                width: 125,
+                render: (_, p) => (
+                  <DatePicker
+                    size="small"
+                    format="DD/MM/YYYY"
+                    placeholder={p.requiresExpiryDate ? 'Bắt buộc *' : 'Tùy chọn'}
+                    status={entries[p.id]?.quantity > 0 && p.requiresExpiryDate && !entries[p.id]?.expiryDate ? 'error' : undefined}
+                    style={{ width: '100%' }}
+                    value={entries[p.id]?.expiryDate || null}
+                    onChange={(d) => updateEntry(p.id, { expiryDate: d })}
+                  />
+                ),
+              },
+              {
+                title: 'Thành tiền',
+                width: 110,
+                align: 'right',
+                render: (_, p) => {
+                  const e = entries[p.id];
+                  const amt = Number(e?.quantity || 0) * Number(e?.importPrice || 0);
+                  return amt > 0 ? <b>{formatCurrency(amt)}</b> : '—';
+                },
+              },
+            ]}
+          />
+
+          <Space style={{ width: '100%', marginTop: 14 }} size="middle" wrap>
             {canRecordPayment && (
               <Form.Item name="paidAmount" label="Thanh toán ngay (VNĐ)">
                 <InputNumber min={0} style={{ width: 200 }} />
               </Form.Item>
             )}
             <Form.Item name="dueDate" label="Hạn thanh toán công nợ">
-              <DatePicker style={{ width: 200 }} />
+              <DatePicker format="DD/MM/YYYY" style={{ width: 200 }} />
             </Form.Item>
-            <Form.Item name="note" label="Ghi chú" style={{ width: 320 }}>
-              <Input />
+            <Form.Item name="note" label="Ghi chú" style={{ width: 340 }}>
+              <Input placeholder="Ghi chú phiếu nhập..." />
             </Form.Item>
           </Space>
         </Form>

@@ -89,6 +89,13 @@ erDiagram
 
     InventoryBatch ||--o{ StockCardEntry : "batch_history"
 
+    Category {
+        int Id PK
+        string Name UK
+        string Description
+        bool RequiresExpiryDate
+    }
+
     Product {
         int Id PK
         string Sku UK
@@ -112,6 +119,7 @@ erDiagram
         decimal RemainingQuantity
         decimal ReservedQuantity
         datetime ImportDate
+        datetime ManufactureDate
         datetime ExpiryDate
     }
 

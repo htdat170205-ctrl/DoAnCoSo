@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Tabs, Table, Button, Modal, Form, InputNumber, Select, Input, Tag, Space, Drawer, Card, Row, Col, Statistic, Popconfirm, message, Typography, Divider } from 'antd';
+import { Tabs, Table, Button, Modal, Form, InputNumber, Select, Input, Tag, Space, Drawer, Card, Row, Col, Statistic, Popconfirm, Tooltip, message, Typography, Divider } from 'antd';
 import { DollarOutlined, FileTextOutlined, LockOutlined, UnlockOutlined, CheckOutlined, CloseOutlined, StopOutlined, PrinterOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -267,6 +268,7 @@ export default function DebtsPage() {
                     allowClear
                   />
                   <Select
+                    {...SEARCHABLE_SELECT_PROPS}
                     placeholder="Tất cả trạng thái"
                     allowClear
                     style={{ width: 170 }}
@@ -339,8 +341,9 @@ export default function DebtsPage() {
                     },
                     {
                       title: 'Thao tác',
-                      width: 170,
+                      width: 190,
                       render: (_, r) => {
+                        const isSelfCreatedPending = hasRole('Admin') && r.status === 'Pending' && user?.id === r.createdByUserId;
                         const canReview = hasRole('Admin') && r.status === 'Pending' && user?.id !== r.createdByUserId;
                         const canCancel = hasRole('Admin') && r.status === 'Approved';
                         return (
@@ -353,6 +356,14 @@ export default function DebtsPage() {
                                 </Popconfirm>
                                 <Button size="small" danger icon={<CloseOutlined />} title="Từ chối phiếu" onClick={() => openReasonModal('reject', r)} />
                               </>
+                            )}
+                            {isSelfCreatedPending && (
+                              <Tooltip title="Cần Admin khác duyệt (nguyên tắc 4 mắt: người lập phiếu không thể tự duyệt)">
+                                <Space size={4}>
+                                  <Button size="small" type="primary" icon={<CheckOutlined />} disabled />
+                                  <Button size="small" danger icon={<CloseOutlined />} disabled />
+                                </Space>
+                              </Tooltip>
                             )}
                             {canCancel && (
                               <Button size="small" danger icon={<StopOutlined />} title="Hủy phiếu đã duyệt" onClick={() => openReasonModal('cancel', r)} />
@@ -420,7 +431,7 @@ export default function DebtsPage() {
             <InputNumber min={1} max={payModal.partner?.currentDebt} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item name="paymentMethod" label="Phương thức" rules={[{ required: true }]}>
-            <Select options={[
+            <Select {...SEARCHABLE_SELECT_PROPS} options={[
               { value: 'Cash', label: 'Tiền mặt' },
               { value: 'BankTransfer', label: 'Chuyển khoản' },
             ]} />
