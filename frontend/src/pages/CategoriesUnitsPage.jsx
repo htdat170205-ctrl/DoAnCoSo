@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Tabs, Table, Button, Space, Modal, Form, Input, message, Popconfirm, Typography } from 'antd';
+import { Tabs, Table, Button, Space, Modal, Form, Input, Switch, Tag, message, Popconfirm, Typography } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -47,7 +47,8 @@ export default function CategoriesUnitsPage() {
 
   const openModal = (type, editing = null) => {
     setModal({ open: true, type, editing });
-    form.setFieldsValue(editing || {});
+    form.resetFields();
+    form.setFieldsValue(editing || (type === 'category' ? { requiresExpiryDate: false } : {}));
   };
 
   const handleSave = async (values) => {
@@ -106,6 +107,12 @@ export default function CategoriesUnitsPage() {
                   columns={[
                     { title: 'Tên loại', dataIndex: 'name' },
                     { title: 'Mô tả', dataIndex: 'description' },
+                    {
+                      title: 'Hạn sử dụng',
+                      dataIndex: 'requiresExpiryDate',
+                      width: 150,
+                      render: (v) => v ? <Tag color="volcano">Bắt buộc nhập HSD</Tag> : <Tag>Không bắt buộc</Tag>,
+                    },
                     ...(canEdit ? [{
                       title: 'Thao tác',
                       width: 110,
@@ -178,7 +185,17 @@ export default function CategoriesUnitsPage() {
             <Input />
           </Form.Item>
           {modal.type === 'category' ? (
-            <Form.Item name="description" label="Mô tả"><Input.TextArea rows={2} /></Form.Item>
+            <>
+              <Form.Item name="description" label="Mô tả"><Input.TextArea rows={2} /></Form.Item>
+              <Form.Item
+                name="requiresExpiryDate"
+                label="Bắt buộc nhập hạn sử dụng khi nhập kho"
+                valuePropName="checked"
+                extra="Bật cho thực phẩm, đồ uống, gia vị, dược phẩm... Hệ thống sẽ chặn lưu phiếu nhập nếu để trống hạn sử dụng."
+              >
+                <Switch checkedChildren="Bắt buộc" unCheckedChildren="Không" />
+              </Form.Item>
+            </>
           ) : (
             <Form.Item name="symbol" label="Ký hiệu"><Input /></Form.Item>
           )}

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
 import dayjs from 'dayjs';
-import client from '../api/client';
+import client, { formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
 
 const DRAFT_STATUS_META = {
   Pending: { color: 'gold', label: 'Chờ duyệt' },
@@ -10,6 +11,12 @@ const DRAFT_STATUS_META = {
   Rejected: { color: 'red', label: 'Đã từ chối' },
   Withdrawn: { color: 'default', label: 'Đã rút' },
   Cancelled: { color: 'default', label: 'Đã hủy' },
+};
+
+const EXPORT_MODE_LABEL = {
+  FEFO: 'FEFO (Hết hạn trước)',
+  FIFO: 'FIFO (Nhập trước)',
+  MANUAL: 'Chọn lô đích danh',
 };
 
 export default function PendingVouchers({ kind, products, warehouses, partners, refreshKey, onChanged }) {
@@ -75,6 +82,7 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
       <h3 style={{ margin: 0 }}>Phiếu chờ duyệt &amp; Lịch sử từ chối / rút</h3>
       <Select
+        {...SEARCHABLE_SELECT_PROPS}
         placeholder="Tất cả chưa duyệt"
         allowClear
         size="small"
@@ -92,7 +100,7 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
     <Table rowKey="id" dataSource={rows} size="small" pagination={false} columns={[
       { title: 'Mã phiếu', dataIndex: 'code', width: 185 },
       { title: 'Ngày lập', dataIndex: 'createdAt', width: 135, render: v => dayjs(v).format('DD/MM/YYYY HH:mm') },
-      { title: 'Người lập', dataIndex: 'createdBy', width: 150 },
+      { title: 'Người lập', dataIndex: 'createdBy', width: 140 },
       {
         title: 'Trạng thái',
         dataIndex: 'status',
@@ -102,6 +110,26 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
           return <Tag color={meta.color}>{meta.label}</Tag>;
         },
       },
+      ...(kind === 'PX' ? [{
+        title: 'Dự kiến xuất theo lô',
+        render: (_, r) => {
+          if (r.status !== 'Pending') return '—';
+          if (r.allocationWarning) {
+            return <Tag color="red">{r.allocationWarning}</Tag>;
+          }
+          const items = r.plannedAllocations || [];
+          if (!items.length) return '—';
+          return (
+            <Space size={4} wrap>
+              {items.map((a, i) => (
+                <Tag key={i} color="geekblue">
+                  {a.productName} | {a.batchCode} (SL: {a.quantity}{a.expiryDate ? `, HSD: ${dayjs(a.expiryDate).format('DD/MM/YY')}` : ''})
+                </Tag>
+              ))}
+            </Space>
+          );
+        },
+      }] : []),
       {
         title: 'Lý do / Xử lý',
         render: (_, r) => r.reason ? (
@@ -115,7 +143,7 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
         title: 'Thao tác',
         width: 240,
         render: (_, r) => <Space size={4} wrap>
-          <Button size="small" onClick={() => setSelected(r)}>Xem chi tiết</Button>
+          <Button size="small" type="primary" ghost onClick={() => setSelected(r)}>Xem chi tiết</Button>
           {r.status === 'Pending' && user?.id === r.createdByUserId && (
             <Button size="small" onClick={() => openActionModal('withdraw', r)}>Rút phiếu</Button>
           )}
@@ -126,7 +154,7 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
       },
     ]} />
 
-    <Modal title={selected?.code} open={!!selected} onCancel={() => setSelected(null)}
+    <Modal title={`Chi tiết phiếu ${selected?.code || ''}`} open={!!selected} onCancel={() => setSelected(null)} width={920}
       footer={selected?.status === 'Pending' ? (
         <Space>
           {user?.id === selected.createdByUserId && (
@@ -143,24 +171,69 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
         </Space>
       ) : null}>
       {selected && <>
-        <p>Trạng thái: <Tag color={(DRAFT_STATUS_META[selected.status] || {}).color}>{(DRAFT_STATUS_META[selected.status] || {}).label || selected.status}</Tag></p>
+        <Space wrap size="large" style={{ marginBottom: 12 }}>
+          <span>Trạng thái: <Tag color={(DRAFT_STATUS_META[selected.status] || {}).color}>{(DRAFT_STATUS_META[selected.status] || {}).label || selected.status}</Tag></span>
+          <span>Kho: <b>{name(warehouses, selected.request.warehouseId)}</b></span>
+          <span>{kind === 'PN' ? 'Nhà cung cấp' : 'Khách hàng'}: <b>{name(partners, selected.request.supplierId || selected.request.customerId)}</b></span>
+          {kind === 'PX' && selected.request.exportMode && (
+            <span>Phương thức: <Tag color="blue">{EXPORT_MODE_LABEL[selected.request.exportMode] || selected.request.exportMode}</Tag></span>
+          )}
+        </Space>
         {selected.reason && (
-          <p style={{ color: selected.status === 'Rejected' ? '#cf1322' : '#595959' }}>
-            Lý do: <b>{selected.reason}</b>
-            {selected.processedBy ? ` — ${selected.processedBy}` : ''}
-            {selected.processedAt ? ` (${dayjs(selected.processedAt).format('DD/MM/YYYY HH:mm')})` : ''}
-          </p>
+          <Alert
+            type={selected.status === 'Rejected' ? 'error' : 'info'}
+            style={{ marginBottom: 12 }}
+            message={`Lý do: ${selected.reason}${selected.processedBy ? ` — ${selected.processedBy}` : ''}${selected.processedAt ? ` (${dayjs(selected.processedAt).format('DD/MM/YYYY HH:mm')})` : ''}`}
+          />
         )}
-        <p>Kho: {name(warehouses, selected.request.warehouseId)}</p>
-        <p>{kind === 'PN' ? 'Nhà cung cấp' : 'Khách hàng'}: {name(partners, selected.request.supplierId || selected.request.customerId)}</p>
-        <Table size="small" pagination={false} rowKey={(_, i) => i} dataSource={selected.request.details || []} columns={[
-          { title: 'Sản phẩm / Lô', render: (_, d) => d.productId ? name(products, d.productId) : `Lô #${d.inventoryBatchId}` },
-          { title: 'Mã vạch', dataIndex: 'barcode' },
-          { title: 'Số lượng', dataIndex: 'quantity' },
-          { title: 'Đơn giá', render: (_, d) => d.importPrice ?? d.unitPrice ?? 'Theo lô' }
-        ]} />
-        <p>Thanh toán ngay: {selected.request.paidAmount || 0}</p>
-        <p>Ghi chú: {selected.request.note || '—'}</p>
+        {kind === 'PX' && selected.status === 'Pending' && selected.allocationWarning && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="Cảnh báo tồn kho dự kiến khi duyệt"
+            description={selected.allocationWarning}
+          />
+        )}
+        {kind === 'PX' && selected.status === 'Pending' && selected.plannedAllocations?.length > 0 ? (
+          <>
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>Lô hàng dự kiến xuất khi duyệt:</div>
+            <Table
+              size="small"
+              pagination={false}
+              rowKey={(_, i) => i}
+              dataSource={selected.plannedAllocations}
+              columns={[
+                { title: 'SKU', dataIndex: 'productSku', width: 85 },
+                { title: 'Sản phẩm', dataIndex: 'productName' },
+                { title: 'Mã lô', dataIndex: 'batchCode', width: 155 },
+                { title: 'Mã vạch', dataIndex: 'barcode', width: 135 },
+                { title: 'Ngày SX', dataIndex: 'manufactureDate', width: 100, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
+                { title: 'Hạn SD', dataIndex: 'expiryDate', width: 100, render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
+                { title: 'SL xuất', dataIndex: 'quantity', align: 'right', width: 80, render: (v) => <b>{v}</b> },
+                { title: 'Đơn giá', dataIndex: 'unitPrice', align: 'right', width: 110, render: formatCurrency },
+              ]}
+            />
+          </>
+        ) : (
+          <Table size="small" pagination={false} rowKey={(_, i) => i} dataSource={selected.request.details || []} columns={[
+            { title: 'Sản phẩm / Lô', render: (_, d) => d.productId ? name(products, d.productId) : `Lô #${d.inventoryBatchId}` },
+            ...(kind === 'PN' ? [
+              { title: 'Mã vạch', dataIndex: 'barcode' },
+              { title: 'Ngày SX', dataIndex: 'manufactureDate', render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
+              { title: 'Hạn SD', dataIndex: 'expiryDate', render: (v) => v ? dayjs(v).format('DD/MM/YYYY') : '—' },
+            ] : []),
+            { title: 'Số lượng', dataIndex: 'quantity', align: 'right' },
+            { title: 'Đơn giá', align: 'right', render: (_, d) => {
+              const price = d.importPrice ?? d.unitPrice;
+              return price !== undefined && price !== null ? formatCurrency(price) : 'Theo lô';
+            } },
+          ]} />
+        )}
+        <div style={{ marginTop: 12 }}>
+          <p style={{ marginBottom: 4 }}>Thanh toán ngay: <b>{formatCurrency(selected.request.paidAmount || 0)}</b></p>
+          <p style={{ marginBottom: 0 }}>Ghi chú: {selected.request.note || '—'}</p>
+        </div>
       </>}
     </Modal>
 

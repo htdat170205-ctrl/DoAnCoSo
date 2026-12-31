@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Input, Table, Select, Space, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
+import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -52,9 +53,9 @@ export default function StockCardPage() {
             style={{ width: 220 }}
             allowClear
           />
-          <Select placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={(v) => { setPage(1); setWarehouseId(v); }}
+          <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Tất cả kho" allowClear style={{ width: 180 }} value={warehouseId} onChange={(v) => { setPage(1); setWarehouseId(v); }}
             options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
-          <Select placeholder="Tất cả sản phẩm" allowClear style={{ width: 280 }} value={productId} onChange={(v) => { setPage(1); setProductId(v); }}
+          <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Tất cả sản phẩm" allowClear style={{ width: 280 }} value={productId} onChange={(v) => { setPage(1); setProductId(v); }}
             options={products.map((p) => ({ value: p.id, label: `${p.sku} - ${p.name}` }))} />
         </Space>
       </div>
