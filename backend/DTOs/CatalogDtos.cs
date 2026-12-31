@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace WarehouseDebt.Api.DTOs;
 
 public record WarehouseRequest([Required, MaxLength(30)] string Code, [Required, MaxLength(150)] string Name, [MaxLength(300)] string? Address, bool IsActive = true);
-public record CategoryRequest([Required, MaxLength(100)] string Name, [MaxLength(300)] string? Description);
+public record CategoryRequest([Required, MaxLength(100)] string Name, [MaxLength(300)] string? Description, bool RequiresExpiryDate = false);
 public record UnitRequest([Required, MaxLength(50)] string Name, [MaxLength(20)] string? Symbol);
 
 public record ProductRequest(

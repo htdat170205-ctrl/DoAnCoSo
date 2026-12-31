@@ -132,6 +132,7 @@ public class StockInsController : ControllerBase
                     d.ImportPrice,
                     d.SalePrice,
                     d.TotalPrice,
+                    d.ManufactureDate,
                     d.ExpiryDate
                 })
             })
@@ -153,8 +154,111 @@ public class StockInsController : ControllerBase
             if (order == null || (order.Status != PurchaseOrderStatus.Open && order.Status != PurchaseOrderStatus.Partial))
                 return BadRequest(new { message = "Đơn mua hàng không tồn tại hoặc đã hủy/đóng/nhận đủ, không thể nhập thêm." });
         }
+
+        var (validationError, _, _, _) = await ValidateStockInRequestAsync(request);
+        if (validationError != null) return validationError;
+
         var draft = await VoucherDraftService.CreateAsync(_db, "PN", userId, request);
         return Ok(new { draft.Id, draft.Code, draft.Status });
+    }
+
+    private async Task<(IActionResult? Error, Warehouse? Warehouse, Supplier? Supplier, Dictionary<int, Product>? Products)>
+        ValidateStockInRequestAsync(CreateStockInRequest request, int? ignoreDraftId = null)
+    {
+        var warehouse = await _db.Warehouses.FindAsync(request.WarehouseId);
+        if (warehouse == null) return (BadRequest(new { message = "Kho không tồn tại." }), null, null, null);
+
+        var supplier = await _db.Suppliers.FindAsync(request.SupplierId);
+        if (supplier == null) return (BadRequest(new { message = "Nhà cung cấp không tồn tại." }), null, null, null);
+
+        var productIds = request.Details.Select(d => d.ProductId).Distinct().ToList();
+        var products = await _db.Products
+            .Include(p => p.Category)
+            .Where(p => productIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id);
+        if (products.Count != productIds.Count)
+            return (BadRequest(new { message = "Có sản phẩm không tồn tại trong hệ thống." }), null, null, null);
+
+        var normalizedLines = new List<(int ProductId, string Barcode)>();
+        var seenBarcodes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in request.Details)
+        {
+            var prod = products[item.ProductId];
+            if (prod.Category.RequiresExpiryDate && !item.ExpiryDate.HasValue)
+            {
+                return (BadRequest(new
+                {
+                    message = $"Sản phẩm '{prod.Name}' thuộc loại '{prod.Category.Name}' bắt buộc phải nhập hạn sử dụng."
+                }), null, null, null);
+            }
+            if (item.ManufactureDate.HasValue && item.ExpiryDate.HasValue && item.ExpiryDate.Value <= item.ManufactureDate.Value)
+            {
+                return (BadRequest(new
+                {
+                    message = $"Hạn sử dụng của sản phẩm '{prod.Name}' phải sau ngày sản xuất."
+                }), null, null, null);
+            }
+
+            var bc = item.Barcode?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(bc))
+                return (BadRequest(new { message = $"Vui lòng nhập mã vạch cho sản phẩm '{prod.Name}'." }), null, null, null);
+
+            if (seenBarcodes.TryGetValue(bc, out var prevProductId))
+            {
+                if (prevProductId != item.ProductId)
+                    return (BadRequest(new { message = $"Mã vạch '{bc}' không thể dùng cho nhiều sản phẩm khác nhau trong cùng phiếu nhập." }), null, null, null);
+                return (BadRequest(new { message = $"Mã vạch '{bc}' bị trùng trong cùng phiếu nhập." }), null, null, null);
+            }
+            seenBarcodes[bc] = item.ProductId;
+            normalizedLines.Add((item.ProductId, bc));
+        }
+
+        if (normalizedLines.Count > 0)
+        {
+            var lowerBarcodes = normalizedLines.Select(x => x.Barcode.ToLower()).Distinct().ToList();
+            var existingBatches = await _db.InventoryBatches
+                .Include(b => b.Product)
+                .Where(b => lowerBarcodes.Contains(b.Barcode.ToLower()))
+                .Select(b => new { b.Barcode, b.ProductId, ProductName = b.Product.Name })
+                .ToListAsync();
+
+            foreach (var (productId, bc) in normalizedLines)
+            {
+                var conflict = existingBatches.FirstOrDefault(b =>
+                    string.Equals(b.Barcode, bc, StringComparison.OrdinalIgnoreCase) && b.ProductId != productId);
+                if (conflict != null)
+                {
+                    return (BadRequest(new
+                    {
+                        message = $"Mã vạch '{bc}' đã được sử dụng cho sản phẩm khác ({conflict.ProductName})."
+                    }), null, null, null);
+                }
+            }
+
+            var pendingDrafts = await _db.VoucherDrafts
+                .Where(d => d.Kind == "PN" && d.Status == VoucherDraftStatus.Pending && (!ignoreDraftId.HasValue || d.Id != ignoreDraftId.Value))
+                .ToListAsync();
+            foreach (var pendingDraft in pendingDrafts)
+            {
+                var otherReq = VoucherDraftService.Read<CreateStockInRequest>(pendingDraft);
+                foreach (var otherDetail in otherReq.Details)
+                {
+                    var otherBc = otherDetail.Barcode?.Trim();
+                    if (string.IsNullOrWhiteSpace(otherBc)) continue;
+                    var conflictLine = normalizedLines.FirstOrDefault(l =>
+                        string.Equals(l.Barcode, otherBc, StringComparison.OrdinalIgnoreCase) && l.ProductId != otherDetail.ProductId);
+                    if (conflictLine != default)
+                    {
+                        return (BadRequest(new
+                        {
+                            message = $"Mã vạch '{conflictLine.Barcode}' đang được sử dụng cho sản phẩm khác trong phiếu nhập chờ duyệt '{pendingDraft.Code}'."
+                        }), null, null, null);
+                    }
+                }
+            }
+        }
+
+        return (null, warehouse, supplier, products);
     }
 
     [HttpPost("drafts/{id:int}/approve")]
@@ -175,33 +279,11 @@ public class StockInsController : ControllerBase
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
         {
-            var warehouse = await _db.Warehouses.FindAsync(request.WarehouseId);
-            if (warehouse == null) return BadRequest(new { message = "Kho không tồn tại." });
-
-            var supplier = await _db.Suppliers.FindAsync(request.SupplierId);
-            if (supplier == null) return BadRequest(new { message = "Nhà cung cấp không tồn tại." });
-
-            var productIds = request.Details.Select(d => d.ProductId).Distinct().ToList();
-            var products = await _db.Products.Where(p => productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
-            if (products.Count != productIds.Count)
-                return BadRequest(new { message = "Có sản phẩm không tồn tại trong hệ thống." });
-
-            var barcodes = request.Details
-                .Select(d => d.Barcode?.Trim())
-                .Where(b => !string.IsNullOrWhiteSpace(b))
-                .ToList();
-            if (barcodes.Count != barcodes.Distinct(StringComparer.OrdinalIgnoreCase).Count())
-                return BadRequest(new { message = "Mã vạch các lô trong cùng phiếu nhập không được trùng nhau." });
-
-            if (barcodes.Count > 0)
-            {
-                var existingBarcode = await _db.InventoryBatches
-                    .Where(b => barcodes.Contains(b.Barcode))
-                    .Select(b => b.Barcode)
-                    .FirstOrDefaultAsync();
-                if (existingBarcode != null)
-                    return BadRequest(new { message = $"Mã vạch '{existingBarcode}' đã tồn tại ở lô khác. Mỗi lô nhập phải có mã vạch riêng." });
-            }
+            var (validationError, warehouseRaw, supplierRaw, productsRaw) = await ValidateStockInRequestAsync(request, draft.Id);
+            if (validationError != null) return validationError;
+            var warehouse = warehouseRaw!;
+            var supplier = supplierRaw!;
+            var products = productsRaw!;
 
             var totalAmount = request.Details.Sum(d => d.Quantity * d.ImportPrice);
             if (User.IsInRole(UserRoles.Warehouse) && request.PaidAmount > 0)
@@ -269,6 +351,7 @@ public class StockInsController : ControllerBase
                     InitialQuantity = item.Quantity,
                     RemainingQuantity = item.Quantity,
                     ImportDate = importDate,
+                    ManufactureDate = item.ManufactureDate,
                     ExpiryDate = item.ExpiryDate
                 };
                 _db.InventoryBatches.Add(batch);
@@ -284,6 +367,7 @@ public class StockInsController : ControllerBase
                     ImportPrice = item.ImportPrice,
                     SalePrice = item.SalePrice,
                     TotalPrice = item.Quantity * item.ImportPrice,
+                    ManufactureDate = item.ManufactureDate,
                     ExpiryDate = item.ExpiryDate
                 });
 

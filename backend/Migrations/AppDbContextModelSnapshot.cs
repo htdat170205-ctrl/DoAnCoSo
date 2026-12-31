@@ -124,6 +124,9 @@ namespace WarehouseDebt.Api.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<bool>("RequiresExpiryDate")
+                        .HasColumnType("bit");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Name")
@@ -291,6 +294,9 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.Property<decimal>("InitialQuantity")
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ManufactureDate")
+                        .HasColumnType("datetime2");
 
                     b.Property<int>("ProductId")
                         .HasColumnType("int");
@@ -979,6 +985,9 @@ namespace WarehouseDebt.Api.Migrations
 
                     b.Property<int>("InventoryBatchId")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("ManufactureDate")
+                        .HasColumnType("datetime2");
 
                     b.Property<int>("ProductId")
                         .HasColumnType("int");

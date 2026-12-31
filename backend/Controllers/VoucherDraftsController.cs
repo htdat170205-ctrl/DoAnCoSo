@@ -72,19 +72,45 @@ public class VoucherDraftsController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(rows.Select(d => new
+        var nowUtc = DateTime.UtcNow;
+        var result = new List<object>(rows.Count);
+        foreach (var d in rows)
         {
-            d.Id,
-            d.Code,
-            d.Status,
-            d.CreatedAt,
-            d.CreatedByUserId,
-            d.CreatedBy,
-            d.Reason,
-            d.ProcessedBy,
-            d.ProcessedAt,
-            Request = JsonDocument.Parse(d.Payload).RootElement
-        }));
+            List<PlannedBatchAllocation>? plannedAllocations = null;
+            string? allocationWarning = null;
+            if (kind == "PX" && d.Status == VoucherDraftStatus.Pending)
+            {
+                try
+                {
+                    var req = VoucherDraftService.Read<CreateStockOutRequest>(new VoucherDraft { Payload = d.Payload });
+                    var plan = await StockOutAllocationService.PlanAsync(_db, req, nowUtc);
+                    plannedAllocations = plan.Allocations;
+                    allocationWarning = plan.Warning;
+                }
+                catch
+                {
+                    plannedAllocations = new List<PlannedBatchAllocation>();
+                }
+            }
+
+            result.Add(new
+            {
+                d.Id,
+                d.Code,
+                d.Status,
+                d.CreatedAt,
+                d.CreatedByUserId,
+                d.CreatedBy,
+                d.Reason,
+                d.ProcessedBy,
+                d.ProcessedAt,
+                PlannedAllocations = plannedAllocations,
+                AllocationWarning = allocationWarning,
+                Request = JsonDocument.Parse(d.Payload).RootElement
+            });
+        }
+
+        return Ok(result);
     }
 
     [HttpPost("{id:int}/reject")]

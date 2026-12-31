@@ -20,12 +20,16 @@ public class ProductsController : ControllerBase
     {
         var items = await _db.Products
             .Include(p => p.Unit)
+            .Include(p => p.Category)
             .OrderBy(p => p.Id)
             .Select(p => new
             {
                 p.Id,
                 p.Sku,
                 p.Name,
+                p.CategoryId,
+                CategoryName = p.Category.Name,
+                RequiresExpiryDate = p.Category.RequiresExpiryDate,
                 p.UnitId,
                 UnitName = p.Unit.Name,
                 p.Specification,
@@ -104,6 +108,7 @@ public class ProductsController : ControllerBase
                 .ToListAsync();
         }
 
+        var now = DateTime.UtcNow;
         var items = products.Select(p =>
         {
             var batches = warehouseId.HasValue
@@ -119,6 +124,7 @@ public class ProductsController : ControllerBase
                 p.Name,
                 p.CategoryId,
                 CategoryName = p.Category.Name,
+                RequiresExpiryDate = p.Category.RequiresExpiryDate,
                 p.UnitId,
                 UnitName = p.Unit.Name,
                 p.Specification,
@@ -140,7 +146,11 @@ public class ProductsController : ControllerBase
                     b.ReservedQuantity,
                     AvailableQuantity = b.RemainingQuantity - b.ReservedQuantity,
                     b.ImportDate,
-                    b.ExpiryDate
+                    b.ManufactureDate,
+                    b.ExpiryDate,
+                    RemainingLifePercent = Services.ShelfLifeHelper.CalculateRemainingLifePercent(b.ManufactureDate, b.ExpiryDate, now),
+                    IsExpired = Services.ShelfLifeHelper.IsExpired(b.ExpiryDate, now),
+                    IsNearExpiry = Services.ShelfLifeHelper.IsNearExpiry(b.ManufactureDate, b.ExpiryDate, now)
                 })
             };
         }).ToList();
@@ -162,7 +172,8 @@ public class ProductsController : ControllerBase
         if (inStockOnly)
             query = query.Where(b => b.RemainingQuantity > 0);
 
-        var list = await query
+        var now = DateTime.UtcNow;
+        var raw = await query
             .OrderBy(b => b.ImportDate)
             .Select(b => new
             {
@@ -183,9 +194,36 @@ public class ProductsController : ControllerBase
                 b.ReservedQuantity,
                 AvailableQuantity = b.RemainingQuantity - b.ReservedQuantity,
                 b.ImportDate,
+                b.ManufactureDate,
                 b.ExpiryDate
             })
             .ToListAsync();
+
+        var list = raw.Select(b => new
+        {
+            b.Id,
+            b.BatchCode,
+            b.Barcode,
+            b.WarehouseId,
+            b.WarehouseName,
+            b.ProductId,
+            b.ProductSku,
+            b.ProductName,
+            b.ProductSpecification,
+            b.UnitName,
+            b.ImportPrice,
+            b.SalePrice,
+            b.InitialQuantity,
+            b.RemainingQuantity,
+            b.ReservedQuantity,
+            b.AvailableQuantity,
+            b.ImportDate,
+            b.ManufactureDate,
+            b.ExpiryDate,
+            RemainingLifePercent = Services.ShelfLifeHelper.CalculateRemainingLifePercent(b.ManufactureDate, b.ExpiryDate, now),
+            IsExpired = Services.ShelfLifeHelper.IsExpired(b.ExpiryDate, now),
+            IsNearExpiry = Services.ShelfLifeHelper.IsNearExpiry(b.ManufactureDate, b.ExpiryDate, now)
+        }).ToList();
 
         return Ok(list);
     }

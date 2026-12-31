@@ -55,11 +55,11 @@ public static class DbSeeder
         if (!await db.Categories.AnyAsync())
         {
             db.Categories.AddRange(
-                new Category { Name = "Thực phẩm đóng gói", Description = "Mì ăn liền, thực phẩm khô, sữa" },
-                new Category { Name = "Đồ uống giải khát", Description = "Nước tinh khiết, nước ngọt, trà đóng chai" },
-                new Category { Name = "Gia vị & Dầu ăn", Description = "Dầu ăn, nước mắm, hạt nêm" },
-                new Category { Name = "Hóa mỹ phẩm", Description = "Nước giặt, nước rửa chén" },
-                new Category { Name = "Văn phòng phẩm", Description = "Giấy in, bút viết, sổ sách" }
+                new Category { Name = "Thực phẩm đóng gói", Description = "Mì ăn liền, thực phẩm khô, sữa", RequiresExpiryDate = true },
+                new Category { Name = "Đồ uống giải khát", Description = "Nước tinh khiết, nước ngọt, trà đóng chai", RequiresExpiryDate = true },
+                new Category { Name = "Gia vị & Dầu ăn", Description = "Dầu ăn, nước mắm, hạt nêm", RequiresExpiryDate = true },
+                new Category { Name = "Hóa mỹ phẩm", Description = "Nước giặt, nước rửa chén", RequiresExpiryDate = false },
+                new Category { Name = "Văn phòng phẩm", Description = "Giấy in, bút viết, sổ sách", RequiresExpiryDate = false }
             );
             await db.SaveChangesAsync();
         }
@@ -166,6 +166,9 @@ public static class DbSeeder
                 InventoryBatch? lastBatch = null;
                 foreach (var it in items)
                 {
+                    DateTime? mfgDate = it.exp.HasValue
+                        ? (date.AddDays(-15) < it.exp.Value ? date.AddDays(-15) : it.exp.Value.AddDays(-90))
+                        : null;
                     var batch = new InventoryBatch
                     {
                         BatchCode = it.batchCode,
@@ -177,6 +180,7 @@ public static class DbSeeder
                         InitialQuantity = it.qty,
                         RemainingQuantity = it.qty,
                         ImportDate = date,
+                        ManufactureDate = mfgDate,
                         ExpiryDate = it.exp
                     };
                     db.InventoryBatches.Add(batch);
@@ -193,6 +197,7 @@ public static class DbSeeder
                         ImportPrice = it.impPrice,
                         SalePrice = it.salePrice,
                         TotalPrice = it.qty * it.impPrice,
+                        ManufactureDate = mfgDate,
                         ExpiryDate = it.exp
                     });
 

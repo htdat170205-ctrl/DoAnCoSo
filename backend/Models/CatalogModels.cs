@@ -32,6 +32,8 @@ public class Category
     [MaxLength(300)]
     public string? Description { get; set; }
 
+    public bool RequiresExpiryDate { get; set; } = false;
+
     public ICollection<Product> Products { get; set; } = new List<Product>();
 }
 
@@ -118,5 +120,6 @@ public class InventoryBatch
     public decimal AvailableQuantity => RemainingQuantity - ReservedQuantity;
 
     public DateTime ImportDate { get; set; } = DateTime.UtcNow;
+    public DateTime? ManufactureDate { get; set; }
     public DateTime? ExpiryDate { get; set; }
 }

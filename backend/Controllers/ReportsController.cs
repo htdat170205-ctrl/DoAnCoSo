@@ -30,11 +30,10 @@ public class ReportsController : ControllerBase
         var totalReceivable = await _db.Customers.SumAsync(c => (decimal?)c.CurrentDebt) ?? 0m;
         var totalPayable = await _db.Suppliers.SumAsync(s => (decimal?)s.CurrentDebt) ?? 0m;
 
-        var nearExpiryThreshold = now.AddDays(30);
-        var nearExpiryBatches = await _db.InventoryBatches
+        var candidateExpiryBatches = await _db.InventoryBatches
             .Include(b => b.Product)
             .Include(b => b.Warehouse)
-            .Where(b => b.RemainingQuantity > 0 && b.ExpiryDate.HasValue && b.ExpiryDate.Value <= nearExpiryThreshold)
+            .Where(b => b.RemainingQuantity > 0 && b.ExpiryDate.HasValue)
             .OrderBy(b => b.ExpiryDate)
             .Select(b => new
             {
@@ -44,10 +43,29 @@ public class ReportsController : ControllerBase
                 ProductName = b.Product.Name,
                 WarehouseName = b.Warehouse.Name,
                 b.RemainingQuantity,
-                b.ExpiryDate,
-                IsExpired = b.ExpiryDate!.Value < now
+                b.ManufactureDate,
+                b.ExpiryDate
             })
             .ToListAsync();
+
+        var nearExpiryBatches = candidateExpiryBatches
+            .Where(b => Services.ShelfLifeHelper.IsNearExpiry(b.ManufactureDate, b.ExpiryDate, now))
+            .Select(b => new
+            {
+                b.Id,
+                b.BatchCode,
+                b.Barcode,
+                b.ProductName,
+                b.WarehouseName,
+                b.RemainingQuantity,
+                b.ManufactureDate,
+                b.ExpiryDate,
+                RemainingLifePercent = Services.ShelfLifeHelper.CalculateRemainingLifePercent(b.ManufactureDate, b.ExpiryDate, now),
+                IsExpired = Services.ShelfLifeHelper.IsExpired(b.ExpiryDate, now)
+            })
+            .OrderBy(b => b.RemainingLifePercent ?? 999)
+            .ThenBy(b => b.ExpiryDate)
+            .ToList();
 
         var products = await _db.Products.Include(p => p.Batches).ToListAsync();
         var lowStockProducts = products

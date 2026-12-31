@@ -82,6 +82,7 @@ public class StockInDetail
     [Column(TypeName = "decimal(18,2)")]
     public decimal TotalPrice { get; set; }
 
+    public DateTime? ManufactureDate { get; set; }
     public DateTime? ExpiryDate { get; set; }
 }
 

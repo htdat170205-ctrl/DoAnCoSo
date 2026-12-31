@@ -250,6 +250,7 @@ public class StockTransfersController : ControllerBase
                     InitialQuantity = detail.Quantity,
                     RemainingQuantity = detail.Quantity,
                     ImportDate = srcBatch.ImportDate,
+                    ManufactureDate = srcBatch.ManufactureDate,
                     ExpiryDate = srcBatch.ExpiryDate
                 };
                 _db.InventoryBatches.Add(dstBatch);
