@@ -3,6 +3,7 @@ import { Table, Button, Space, Modal, Form, Input, InputNumber, Tag, message, Po
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { CURRENCY_INPUT_PROPS } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -41,6 +42,7 @@ export default function PartnersPage({ type }) {
 
   const openModal = (record = null) => {
     setEditing(record);
+    form.resetFields();
     form.setFieldsValue(record || { debtLimit: 50000000 });
     setModalOpen(true);
   };
@@ -126,7 +128,7 @@ export default function PartnersPage({ type }) {
           <Form.Item name="email" label="Email"><Input /></Form.Item>
           <Form.Item name="address" label="Địa chỉ"><Input /></Form.Item>
           <Form.Item name="debtLimit" label="Hạn mức công nợ (VNĐ)" rules={[{ required: true }]}>
-            <InputNumber min={0} style={{ width: '100%' }} />
+            <InputNumber {...CURRENCY_INPUT_PROPS} min={0} style={{ width: '100%' }} />
           </Form.Item>
         </Form>
       </Modal>

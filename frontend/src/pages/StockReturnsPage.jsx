@@ -4,7 +4,7 @@ import { PlusOutlined, DollarOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { SEARCHABLE_SELECT_PROPS, matchesSearch } from '../utils/search';
+import { SEARCHABLE_SELECT_PROPS, CURRENCY_INPUT_PROPS, matchesSearch, preventTableEnterSubmit } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -366,20 +366,33 @@ export default function StockReturnsPage() {
           {!selectedDoc ? (
             <Alert type="info" showIcon message="Vui lòng chọn chứng từ gốc trước để hiển thị danh sách lô hàng." style={{ marginBottom: 12 }} />
           ) : (
-            <>
+            <div onKeyDown={preventTableEnterSubmit}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                 <Space wrap>
                   <Input.Search
                     placeholder="Tìm theo sản phẩm, mã lô..."
                     value={itemSearch}
                     onChange={(e) => { setItemSearch(e.target.value); setTablePage(1); }}
-                    style={{ width: 280 }}
+                    style={{ width: 260 }}
                     allowClear
                   />
                   <Space size={6}>
                     <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
                     <span>Chỉ xem dòng đã nhập ({selectedLines.length})</span>
                   </Space>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      const next = {};
+                      for (const d of docDetails) {
+                        const origPrice = modal.type === 'SalesReturn' ? d.unitPrice : d.importPrice;
+                        next[d.inventoryBatchId] = { quantity: d.quantity, unitPrice: origPrice };
+                      }
+                      setEntries(next);
+                    }}
+                  >
+                    Điền trả toàn bộ
+                  </Button>
                 </Space>
                 <Tag color="volcano">Tổng tiền trả: <b>{formatCurrency(estimatedReturnTotal)}</b></Tag>
               </div>
@@ -429,11 +442,12 @@ export default function StockReturnsPage() {
                   },
                   {
                     title: 'Đơn giá trả (VNĐ)',
-                    width: 130,
+                    width: 135,
                     render: (_, d) => {
                       const origPrice = modal.type === 'SalesReturn' ? d.unitPrice : d.importPrice;
                       return (
                         <InputNumber
+                          {...CURRENCY_INPUT_PROPS}
                           size="small"
                           min={0}
                           style={{ width: '100%' }}
@@ -456,7 +470,7 @@ export default function StockReturnsPage() {
                   },
                 ]}
               />
-            </>
+            </div>
           )}
 
           {selectedDoc && estimatedExcessRefund > 0 && (
