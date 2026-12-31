@@ -4,7 +4,7 @@ import { PlusOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { SEARCHABLE_SELECT_PROPS, matchesSearch } from '../utils/search';
+import { SEARCHABLE_SELECT_PROPS, matchesSearch, preventTableEnterSubmit } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -96,6 +96,11 @@ export default function StockAdjustmentPage() {
     try {
       if (enteredBatches.length === 0) {
         message.error('Vui lòng nhập tồn thực tế cho ít nhất 1 lô hàng.');
+        return;
+      }
+      const invalidReserved = enteredBatches.find(({ batch, actual }) => Number(actual) < Number(batch.reservedQuantity || 0));
+      if (invalidReserved) {
+        message.error(`Lô "${invalidReserved.batch.batchCode}" có tồn thực tế nhỏ hơn số lượng đang giữ chỗ (${invalidReserved.batch.reservedQuantity}).`);
         return;
       }
       const payload = {
@@ -278,7 +283,7 @@ export default function StockAdjustmentPage() {
           {!selectedWarehouseId ? (
             <Alert type="info" showIcon message="Vui lòng chọn Kho kiểm kê trước để hiển thị danh sách lô hàng." />
           ) : (
-            <>
+            <div onKeyDown={preventTableEnterSubmit}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                 <Space wrap>
                   <Input.Search
@@ -293,7 +298,22 @@ export default function StockAdjustmentPage() {
                     <span>Chỉ xem lô đã nhập ({enteredBatches.length})</span>
                   </Space>
                 </Space>
-                <Tag color="blue">Đã nhập kiểm kê: <b>{enteredBatches.length}</b> lô</Tag>
+                <Space>
+                  <Tag color="blue">Đã nhập kiểm kê: <b>{enteredBatches.length}</b> lô</Tag>
+                  {(() => {
+                    let plus = 0; let minus = 0;
+                    for (const { batch, actual } of enteredBatches) {
+                      const d = Number(actual) - Number(batch.remainingQuantity);
+                      if (d > 0) plus += d; else if (d < 0) minus += d;
+                    }
+                    return (
+                      <>
+                        {plus > 0 && <Tag color="green">Tăng: +{Math.round(plus * 100) / 100}</Tag>}
+                        {minus < 0 && <Tag color="red">Giảm: {Math.round(minus * 100) / 100}</Tag>}
+                      </>
+                    );
+                  })()}
+                </Space>
               </div>
 
               <Table
@@ -330,17 +350,27 @@ export default function StockAdjustmentPage() {
                   },
                   {
                     title: 'Tồn thực tế',
-                    width: 130,
-                    render: (_, b) => (
-                      <InputNumber
-                        size="small"
-                        min={0}
-                        style={{ width: '100%' }}
-                        placeholder="Bỏ trống nếu không kiểm"
-                        value={isEntered(entries[b.id]) ? entries[b.id] : null}
-                        onChange={(v) => setEntries((prev) => ({ ...prev, [b.id]: v }))}
-                      />
-                    ),
+                    width: 150,
+                    render: (_, b) => {
+                      const val = entries[b.id];
+                      const invalidReserved = isEntered(val) && Number(val) < Number(b.reservedQuantity || 0);
+                      return (
+                        <div>
+                          <InputNumber
+                            size="small"
+                            min={0}
+                            status={invalidReserved ? 'error' : undefined}
+                            style={{ width: '100%' }}
+                            placeholder="Bỏ trống nếu không kiểm"
+                            value={isEntered(val) ? val : null}
+                            onChange={(v) => setEntries((prev) => ({ ...prev, [b.id]: v }))}
+                          />
+                          {invalidReserved && (
+                            <div style={{ color: '#cf1322', fontSize: 11 }}>Không nhỏ hơn giữ chỗ ({b.reservedQuantity})</div>
+                          )}
+                        </div>
+                      );
+                    },
                   },
                   {
                     title: 'Chênh lệch',
@@ -355,7 +385,7 @@ export default function StockAdjustmentPage() {
                   },
                 ]}
               />
-            </>
+            </div>
           )}
         </Form>
       </Modal>

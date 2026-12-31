@@ -3,7 +3,7 @@ import { Button, Divider, Form, Input, InputNumber, Modal, Select, Space, Switch
 import { StopOutlined, LockOutlined } from '@ant-design/icons';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { SEARCHABLE_SELECT_PROPS, matchesSearch } from '../utils/search';
+import { SEARCHABLE_SELECT_PROPS, CURRENCY_INPUT_PROPS, matchesSearch, preventTableEnterSubmit } from '../utils/search';
 
 const STATUS_META = {
   Open: { color: 'blue', label: 'Chưa nhận' },
@@ -269,106 +269,109 @@ export default function PurchaseOrdersPage() {
 
         <Divider orientation="left" style={{ margin: '8px 0 12px' }}>Bảng chọn sản phẩm đặt mua</Divider>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-          <Space wrap>
-            <Input.Search
-              placeholder="Tìm nhanh sản phẩm theo SKU hoặc tên..."
-              value={productSearch}
-              onChange={(e) => { setProductSearch(e.target.value); setTablePage(1); }}
-              style={{ width: 300 }}
-              allowClear
-            />
-            <Space size={6}>
-              <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
-              <span>Chỉ xem dòng đã nhập ({selectedLines.length})</span>
+        <div onKeyDown={preventTableEnterSubmit}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <Space wrap>
+              <Input.Search
+                placeholder="Tìm nhanh sản phẩm theo SKU hoặc tên..."
+                value={productSearch}
+                onChange={(e) => { setProductSearch(e.target.value); setTablePage(1); }}
+                style={{ width: 300 }}
+                allowClear
+              />
+              <Space size={6}>
+                <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
+                <span>Chỉ xem dòng đã nhập ({selectedLines.length})</span>
+              </Space>
             </Space>
-          </Space>
-          <Space>
-            <Tag color="blue">Đã chọn: <b>{selectedLines.length}</b> SP</Tag>
-            <Tag color="green">Tổng dự kiến: <b>{formatCurrency(totalOrderAmount)}</b></Tag>
-          </Space>
-        </div>
+            <Space>
+              <Tag color="blue">Đã chọn: <b>{selectedLines.length}</b> SP</Tag>
+              <Tag color="green">Tổng dự kiến: <b>{formatCurrency(totalOrderAmount)}</b></Tag>
+            </Space>
+          </div>
 
-        <Table
-          dataSource={filteredProducts}
-          rowKey="id"
-          size="small"
-          pagination={{
-            current: tablePage,
-            pageSize: tablePageSize,
-            showSizeChanger: true,
-            pageSizeOptions: ['5', '10', '20'],
-            showTotal: (t) => `Tổng ${t} sản phẩm (dữ liệu đã nhập được giữ khi tìm kiếm / chuyển trang)`,
-            onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
-          }}
-          columns={[
-            { title: 'SKU', dataIndex: 'sku', width: 90 },
-            { title: 'Tên sản phẩm', dataIndex: 'name' },
-            {
-              title: 'Đơn vị mua',
-              width: 170,
-              render: (_, p) => (
-                <Select
-                  {...SEARCHABLE_SELECT_PROPS}
-                  size="small"
-                  style={{ width: '100%' }}
-                  value={entries[p.id]?.unitId || p.unitId}
-                  options={unitOptions(p)}
-                  onChange={(uid) => updateEntry(p.id, { unitId: uid })}
-                />
-              ),
-            },
-            {
-              title: 'SL đặt',
-              width: 100,
-              render: (_, p) => (
-                <InputNumber
-                  size="small"
-                  min={0}
-                  style={{ width: '100%' }}
-                  placeholder="0"
-                  value={entries[p.id]?.quantity ?? null}
-                  onChange={(v) => updateEntry(p.id, { quantity: v })}
-                />
-              ),
-            },
-            {
-              title: 'SL cơ sở',
-              align: 'right',
-              width: 90,
-              render: (_, p) => {
-                const qty = Number(entries[p.id]?.quantity || 0);
-                if (qty <= 0) return '—';
-                const f = getFactor(p, entries[p.id]?.unitId);
-                return `${Math.round(qty * f * 100) / 100} ${p.unitName}`;
+          <Table
+            dataSource={filteredProducts}
+            rowKey="id"
+            size="small"
+            pagination={{
+              current: tablePage,
+              pageSize: tablePageSize,
+              showSizeChanger: true,
+              pageSizeOptions: ['5', '10', '20'],
+              showTotal: (t) => `Tổng ${t} sản phẩm (dữ liệu đã nhập được giữ khi tìm kiếm / chuyển trang)`,
+              onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
+            }}
+            columns={[
+              { title: 'SKU', dataIndex: 'sku', width: 90 },
+              { title: 'Tên sản phẩm', dataIndex: 'name' },
+              {
+                title: 'Đơn vị mua',
+                width: 170,
+                render: (_, p) => (
+                  <Select
+                    {...SEARCHABLE_SELECT_PROPS}
+                    size="small"
+                    style={{ width: '100%' }}
+                    value={entries[p.id]?.unitId || p.unitId}
+                    options={unitOptions(p)}
+                    onChange={(uid) => updateEntry(p.id, { unitId: uid })}
+                  />
+                ),
               },
-            },
-            {
-              title: 'Đơn giá / ĐV mua (VNĐ)',
-              width: 150,
-              render: (_, p) => (
-                <InputNumber
-                  size="small"
-                  min={0}
-                  style={{ width: '100%' }}
-                  placeholder="0"
-                  value={entries[p.id]?.unitPrice ?? null}
-                  onChange={(v) => updateEntry(p.id, { unitPrice: v })}
-                />
-              ),
-            },
-            {
-              title: 'Thành tiền',
-              align: 'right',
-              width: 120,
-              render: (_, p) => {
-                const e = entries[p.id];
-                const amt = Number(e?.quantity || 0) * Number(e?.unitPrice || 0);
-                return amt > 0 ? <b>{formatCurrency(amt)}</b> : '—';
+              {
+                title: 'SL đặt',
+                width: 100,
+                render: (_, p) => (
+                  <InputNumber
+                    size="small"
+                    min={0}
+                    style={{ width: '100%' }}
+                    placeholder="0"
+                    value={entries[p.id]?.quantity ?? null}
+                    onChange={(v) => updateEntry(p.id, { quantity: v })}
+                  />
+                ),
               },
-            },
-          ]}
-        />
+              {
+                title: 'SL cơ sở',
+                align: 'right',
+                width: 90,
+                render: (_, p) => {
+                  const qty = Number(entries[p.id]?.quantity || 0);
+                  if (qty <= 0) return '—';
+                  const f = getFactor(p, entries[p.id]?.unitId);
+                  return `${Math.round(qty * f * 100) / 100} ${p.unitName}`;
+                },
+              },
+              {
+                title: 'Đơn giá / ĐV mua (VNĐ)',
+                width: 155,
+                render: (_, p) => (
+                  <InputNumber
+                    {...CURRENCY_INPUT_PROPS}
+                    size="small"
+                    min={0}
+                    style={{ width: '100%' }}
+                    placeholder="0"
+                    value={entries[p.id]?.unitPrice ?? null}
+                    onChange={(v) => updateEntry(p.id, { unitPrice: v })}
+                  />
+                ),
+              },
+              {
+                title: 'Thành tiền',
+                align: 'right',
+                width: 120,
+                render: (_, p) => {
+                  const e = entries[p.id];
+                  const amt = Number(e?.quantity || 0) * Number(e?.unitPrice || 0);
+                  return amt > 0 ? <b>{formatCurrency(amt)}</b> : '—';
+                },
+              },
+            ]}
+          />
+        </div>
       </Form>
     </Modal>
 

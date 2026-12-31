@@ -3,7 +3,7 @@ import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Spa
 import { PlusOutlined, CheckCircleOutlined, StopOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
-import { SEARCHABLE_SELECT_PROPS, matchesSearch, renderRemainingLifeTag } from '../utils/search';
+import { SEARCHABLE_SELECT_PROPS, CURRENCY_INPUT_PROPS, matchesSearch, renderRemainingLifeTag, preventTableEnterSubmit } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -241,7 +241,7 @@ export default function StockReservationsPage() {
           {!selectedWarehouseId ? (
             <Alert type="info" showIcon message="Vui lòng chọn Kho giữ hàng trước để hiển thị các lô còn tồn khả dụng." />
           ) : (
-            <>
+            <div onKeyDown={preventTableEnterSubmit}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                 <Space wrap>
                   <Input.Search
@@ -324,9 +324,10 @@ export default function StockReservationsPage() {
                   },
                   {
                     title: 'Đơn giá (VNĐ)',
-                    width: 130,
+                    width: 135,
                     render: (_, b) => (
                       <InputNumber
+                        {...CURRENCY_INPUT_PROPS}
                         size="small"
                         min={0}
                         style={{ width: '100%' }}
@@ -337,7 +338,7 @@ export default function StockReservationsPage() {
                   },
                 ]}
               />
-            </>
+            </div>
           )}
 
           <Form.Item name="note" label="Ghi chú" style={{ marginTop: 12 }}><Input placeholder="Ghi chú đơn giữ chỗ..." /></Form.Item>

@@ -31,6 +31,7 @@ export default function UsersPage() {
 
   const openModal = (record = null) => {
     setEditing(record);
+    form.resetFields();
     form.setFieldsValue(record || { role: 'Warehouse', isActive: true });
     setModalOpen(true);
   };

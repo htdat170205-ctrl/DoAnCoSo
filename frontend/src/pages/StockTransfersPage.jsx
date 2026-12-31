@@ -4,7 +4,7 @@ import { PlusOutlined, SwapOutlined, CheckOutlined, StopOutlined } from '@ant-de
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { SEARCHABLE_SELECT_PROPS, matchesSearch, renderRemainingLifeTag } from '../utils/search';
+import { SEARCHABLE_SELECT_PROPS, matchesSearch, renderRemainingLifeTag, preventTableEnterSubmit } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -264,11 +264,22 @@ export default function StockTransfersPage() {
                 {...SEARCHABLE_SELECT_PROPS}
                 placeholder="Chọn kho xuất đi"
                 options={warehouses.map((w) => ({ value: w.id, label: w.name }))}
-                onChange={(val) => { setSourceWarehouseId(val); setEntries({}); setTablePage(1); }}
+                onChange={(val) => {
+                  setSourceWarehouseId(val);
+                  if (form.getFieldValue('destinationWarehouseId') === val) {
+                    form.setFieldValue('destinationWarehouseId', undefined);
+                  }
+                  setEntries({});
+                  setTablePage(1);
+                }}
               />
             </Form.Item>
             <Form.Item name="destinationWarehouseId" label="Kho nhận đến" rules={[{ required: true, message: 'Chọn kho nhận đến' }]} style={{ width: 250 }}>
-              <Select {...SEARCHABLE_SELECT_PROPS} placeholder="Chọn kho nhận đến" options={warehouses.map((w) => ({ value: w.id, label: w.name }))} />
+              <Select
+                {...SEARCHABLE_SELECT_PROPS}
+                placeholder="Chọn kho nhận đến"
+                options={warehouses.filter((w) => w.id !== sourceWarehouseId).map((w) => ({ value: w.id, label: w.name }))}
+              />
             </Form.Item>
             <Form.Item name="note" label="Ghi chú" style={{ width: 340 }}>
               <Input placeholder="Ghi chú phiếu chuyển kho..." />
@@ -280,7 +291,7 @@ export default function StockTransfersPage() {
           {!sourceWarehouseId ? (
             <Alert type="info" showIcon message="Vui lòng chọn Kho xuất đi trước để hiển thị danh sách lô hàng khả dụng." />
           ) : (
-            <>
+            <div onKeyDown={preventTableEnterSubmit}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                 <Space wrap>
                   <Input.Search
@@ -358,7 +369,7 @@ export default function StockTransfersPage() {
                   },
                 ]}
               />
-            </>
+            </div>
           )}
         </Form>
       </Modal>

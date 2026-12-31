@@ -4,7 +4,7 @@ import { DollarOutlined, FileTextOutlined, LockOutlined, UnlockOutlined, CheckOu
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { SEARCHABLE_SELECT_PROPS } from '../utils/search';
+import { SEARCHABLE_SELECT_PROPS, CURRENCY_INPUT_PROPS } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -428,7 +428,7 @@ export default function DebtsPage() {
             Nợ hiện tại: <b>{formatCurrency(payModal.partner?.currentDebt)}</b>
           </div>
           <Form.Item name="amount" label="Số tiền thanh toán (VNĐ)" rules={[{ required: true }]}>
-            <InputNumber min={1} max={payModal.partner?.currentDebt} style={{ width: '100%' }} />
+            <InputNumber {...CURRENCY_INPUT_PROPS} min={1} max={payModal.partner?.currentDebt} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item name="paymentMethod" label="Phương thức" rules={[{ required: true }]}>
             <Select {...SEARCHABLE_SELECT_PROPS} options={[

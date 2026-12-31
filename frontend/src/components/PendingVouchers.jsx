@@ -141,9 +141,14 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
       },
       {
         title: 'Thao tác',
-        width: 240,
+        width: 285,
         render: (_, r) => <Space size={4} wrap>
           <Button size="small" type="primary" ghost onClick={() => setSelected(r)}>Xem chi tiết</Button>
+          {r.status === 'Pending' && hasRole('Admin') && (
+            <Popconfirm title={`Duyệt phiếu ${r.code} và cập nhật tồn kho?`} onConfirm={() => approveDraft(r)}>
+              <Button size="small" type="primary">Duyệt</Button>
+            </Popconfirm>
+          )}
           {r.status === 'Pending' && user?.id === r.createdByUserId && (
             <Button size="small" onClick={() => openActionModal('withdraw', r)}>Rút phiếu</Button>
           )}

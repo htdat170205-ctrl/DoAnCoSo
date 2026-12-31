@@ -1,12 +1,12 @@
 import { convertLines, unitFactor } from '../components/UnitSelector';
 import PendingVouchers from '../components/PendingVouchers';
 import { useEffect, useMemo, useState } from 'react';
-import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, Switch, Descriptions, message, Typography, Divider } from 'antd';
-import { PlusOutlined, PrinterOutlined, StopOutlined, EyeOutlined } from '@ant-design/icons';
+import { Table, Button, Modal, Form, Select, InputNumber, DatePicker, Input, Space, Tag, Popconfirm, Switch, Descriptions, Tooltip, message, Typography, Divider } from 'antd';
+import { PlusOutlined, PrinterOutlined, StopOutlined, EyeOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import client, { DEFAULT_PAGE_SIZE, buildTablePagination, formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { SEARCHABLE_SELECT_PROPS, matchesSearch } from '../utils/search';
+import { SEARCHABLE_SELECT_PROPS, CURRENCY_INPUT_PROPS, matchesSearch, preventTableEnterSubmit } from '../utils/search';
 
 const { Title } = Typography;
 
@@ -30,6 +30,7 @@ export default function StockInPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [detailModal, setDetailModal] = useState(null);
   const [form] = Form.useForm();
+  const paidAmountWatch = Form.useWatch('paidAmount', form) || 0;
 
   // Keyed by productId so search / pagination never discards entered rows
   const [entries, setEntries] = useState({});
@@ -120,6 +121,12 @@ export default function StockInPage() {
   };
 
   const handleSelectPO = (id) => {
+    if (!id) {
+      setEntries({});
+      setOnlySelected(false);
+      setTablePage(1);
+      return;
+    }
     const o = orders.find((x) => x.id === id);
     if (!o) return;
     form.setFieldsValue({ warehouseId: o.warehouseId, supplierId: o.supplierId });
@@ -130,7 +137,7 @@ export default function StockInPage() {
         nextEntries[l.productId] = {
           quantity: remaining,
           importPrice: Math.round((l.unitPrice / l.factor) * 100) / 100,
-          salePrice: 0,
+          salePrice: null,
           barcode: '',
           inputUnitId: undefined,
           manufactureDate: null,
@@ -390,177 +397,203 @@ export default function StockInPage() {
 
           <Divider orientation="left" style={{ margin: '8px 0 12px' }}>Bảng chọn sản phẩm & thông tin lô nhập</Divider>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-            <Space wrap>
-              <Input.Search
-                placeholder="Tìm nhanh sản phẩm (VD: hảo, SP001)..."
-                value={productSearch}
-                onChange={(e) => { setProductSearch(e.target.value); setTablePage(1); }}
-                style={{ width: 300 }}
-                allowClear
-              />
-              <Space size={6}>
-                <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
-                <span>Chỉ xem dòng đã nhập ({selectedRows.length})</span>
+          <div onKeyDown={preventTableEnterSubmit}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+              <Space wrap>
+                <Input.Search
+                  placeholder="Tìm nhanh sản phẩm (VD: hảo, SP001)..."
+                  value={productSearch}
+                  onChange={(e) => { setProductSearch(e.target.value); setTablePage(1); }}
+                  style={{ width: 300 }}
+                  allowClear
+                />
+                <Space size={6}>
+                  <Switch checked={onlySelected} onChange={(v) => { setOnlySelected(v); setTablePage(1); }} />
+                  <span>Chỉ xem dòng đã nhập ({selectedRows.length})</span>
+                </Space>
               </Space>
-            </Space>
-            <Space size="middle">
-              <Tag color="blue">Đã chọn: <b>{selectedRows.length}</b> SP</Tag>
-              <Tag color="green">Tổng tiền dự kiến: <b>{formatCurrency(totalEstimatedAmount)}</b></Tag>
-            </Space>
+              <Space size="middle">
+                <Tag color="blue">Đã chọn: <b>{selectedRows.length}</b> SP</Tag>
+                <Tag color="green">Tổng tiền dự kiến: <b>{formatCurrency(totalEstimatedAmount)}</b></Tag>
+              </Space>
+            </div>
+
+            <Table
+              dataSource={filteredProducts}
+              rowKey="id"
+              size="small"
+              scroll={{ x: 1160 }}
+              pagination={{
+                current: tablePage,
+                pageSize: tablePageSize,
+                showSizeChanger: true,
+                pageSizeOptions: ['5', '10', '20'],
+                showTotal: (t) => `Tổng ${t} sản phẩm (dữ liệu đã nhập được giữ khi tìm kiếm / chuyển trang)`,
+                onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
+              }}
+              rowClassName={(p) => (entries[p.id] && Number(entries[p.id].quantity) > 0 ? 'ant-table-row-selected' : '')}
+              columns={[
+                { title: 'SKU', dataIndex: 'sku', width: 85, fixed: 'left' },
+                {
+                  title: 'Sản phẩm',
+                  dataIndex: 'name',
+                  width: 190,
+                  fixed: 'left',
+                  render: (name, p) => (
+                    <div>
+                      <div style={{ fontWeight: 500 }}>{name}</div>
+                      {p.requiresExpiryDate && <Tag color="volcano" style={{ fontSize: 11, marginTop: 2 }}>Bắt buộc HSD</Tag>}
+                    </div>
+                  ),
+                },
+                {
+                  title: 'ĐVT',
+                  width: 120,
+                  render: (_, p) => {
+                    const alternatives = conversions.filter((c) => c.productId === p.id);
+                    if (!alternatives.length) return <span>{p.unitName}</span>;
+                    const entry = entries[p.id] || {};
+                    return (
+                      <Select
+                        {...SEARCHABLE_SELECT_PROPS}
+                        size="small"
+                        style={{ width: 112 }}
+                        value={entry.inputUnitId || p.unitId}
+                        options={[
+                          { value: p.unitId, label: p.unitName },
+                          ...alternatives.map((c) => ({ value: c.unitId, label: `${c.unitName} ×${c.factor}` })),
+                        ]}
+                        onChange={(uid) => changeEntryUnit(p, uid)}
+                      />
+                    );
+                  },
+                },
+                {
+                  title: 'SL nhập',
+                  width: 88,
+                  render: (_, p) => (
+                    <InputNumber
+                      size="small"
+                      min={0}
+                      style={{ width: '100%' }}
+                      placeholder="0"
+                      value={entries[p.id]?.quantity ?? null}
+                      onChange={(v) => updateEntry(p.id, { quantity: v })}
+                    />
+                  ),
+                },
+                {
+                  title: 'Mã vạch lô (*)',
+                  width: 170,
+                  render: (_, p) => (
+                    <Space.Compact size="small" style={{ width: '100%' }}>
+                      <Input
+                        placeholder="Nhập mã vạch"
+                        status={entries[p.id]?.quantity > 0 && !(entries[p.id]?.barcode || '').trim() ? 'error' : undefined}
+                        value={entries[p.id]?.barcode || ''}
+                        onChange={(e) => updateEntry(p.id, { barcode: e.target.value })}
+                      />
+                      <Tooltip title="Tạo nhanh mã vạch gợi ý">
+                        <Button
+                          icon={<ThunderboltOutlined />}
+                          onClick={() => updateEntry(p.id, { barcode: `${p.sku}-${dayjs().format('YYMMDD')}` })}
+                        />
+                      </Tooltip>
+                    </Space.Compact>
+                  ),
+                },
+                {
+                  title: 'Giá nhập (VNĐ)',
+                  width: 120,
+                  render: (_, p) => (
+                    <InputNumber
+                      {...CURRENCY_INPUT_PROPS}
+                      size="small"
+                      min={0}
+                      status={entries[p.id]?.quantity > 0 && entries[p.id]?.importPrice == null ? 'error' : undefined}
+                      style={{ width: '100%' }}
+                      placeholder="0"
+                      value={entries[p.id]?.importPrice ?? null}
+                      onChange={(v) => updateEntry(p.id, { importPrice: v })}
+                    />
+                  ),
+                },
+                {
+                  title: 'Giá bán (VNĐ)',
+                  width: 120,
+                  render: (_, p) => (
+                    <InputNumber
+                      {...CURRENCY_INPUT_PROPS}
+                      size="small"
+                      min={0}
+                      status={entries[p.id]?.quantity > 0 && entries[p.id]?.salePrice == null ? 'error' : undefined}
+                      style={{ width: '100%' }}
+                      placeholder="0"
+                      value={entries[p.id]?.salePrice ?? null}
+                      onChange={(v) => updateEntry(p.id, { salePrice: v })}
+                    />
+                  ),
+                },
+                {
+                  title: 'Ngày sản xuất',
+                  width: 125,
+                  render: (_, p) => (
+                    <DatePicker
+                      size="small"
+                      format="DD/MM/YYYY"
+                      placeholder="Chọn NSX"
+                      style={{ width: '100%' }}
+                      value={entries[p.id]?.manufactureDate || null}
+                      onChange={(d) => updateEntry(p.id, { manufactureDate: d })}
+                    />
+                  ),
+                },
+                {
+                  title: 'Hạn sử dụng',
+                  width: 125,
+                  render: (_, p) => (
+                    <DatePicker
+                      size="small"
+                      format="DD/MM/YYYY"
+                      placeholder={p.requiresExpiryDate ? 'Bắt buộc *' : 'Tùy chọn'}
+                      status={entries[p.id]?.quantity > 0 && p.requiresExpiryDate && !entries[p.id]?.expiryDate ? 'error' : undefined}
+                      style={{ width: '100%' }}
+                      value={entries[p.id]?.expiryDate || null}
+                      onChange={(d) => updateEntry(p.id, { expiryDate: d })}
+                    />
+                  ),
+                },
+                {
+                  title: 'Thành tiền',
+                  width: 110,
+                  align: 'right',
+                  render: (_, p) => {
+                    const e = entries[p.id];
+                    const amt = Number(e?.quantity || 0) * Number(e?.importPrice || 0);
+                    return amt > 0 ? <b>{formatCurrency(amt)}</b> : '—';
+                  },
+                },
+              ]}
+            />
           </div>
 
-          <Table
-            dataSource={filteredProducts}
-            rowKey="id"
-            size="small"
-            scroll={{ x: 1120 }}
-            pagination={{
-              current: tablePage,
-              pageSize: tablePageSize,
-              showSizeChanger: true,
-              pageSizeOptions: ['5', '10', '20'],
-              showTotal: (t) => `Tổng ${t} sản phẩm (dữ liệu đã nhập được giữ khi tìm kiếm / chuyển trang)`,
-              onChange: (p, ps) => { setTablePage(p); setTablePageSize(ps); },
-            }}
-            rowClassName={(p) => (entries[p.id] && Number(entries[p.id].quantity) > 0 ? 'ant-table-row-selected' : '')}
-            columns={[
-              { title: 'SKU', dataIndex: 'sku', width: 85, fixed: 'left' },
-              {
-                title: 'Sản phẩm',
-                dataIndex: 'name',
-                width: 190,
-                fixed: 'left',
-                render: (name, p) => (
-                  <div>
-                    <div style={{ fontWeight: 500 }}>{name}</div>
-                    {p.requiresExpiryDate && <Tag color="volcano" style={{ fontSize: 11, marginTop: 2 }}>Bắt buộc HSD</Tag>}
-                  </div>
-                ),
-              },
-              {
-                title: 'ĐVT',
-                width: 120,
-                render: (_, p) => {
-                  const alternatives = conversions.filter((c) => c.productId === p.id);
-                  if (!alternatives.length) return <span>{p.unitName}</span>;
-                  const entry = entries[p.id] || {};
-                  return (
-                    <Select
-                      {...SEARCHABLE_SELECT_PROPS}
-                      size="small"
-                      style={{ width: 112 }}
-                      value={entry.inputUnitId || p.unitId}
-                      options={[
-                        { value: p.unitId, label: p.unitName },
-                        ...alternatives.map((c) => ({ value: c.unitId, label: `${c.unitName} ×${c.factor}` })),
-                      ]}
-                      onChange={(uid) => changeEntryUnit(p, uid)}
-                    />
-                  );
-                },
-              },
-              {
-                title: 'SL nhập',
-                width: 90,
-                render: (_, p) => (
-                  <InputNumber
-                    size="small"
-                    min={0}
-                    style={{ width: '100%' }}
-                    placeholder="0"
-                    value={entries[p.id]?.quantity ?? null}
-                    onChange={(v) => updateEntry(p.id, { quantity: v })}
-                  />
-                ),
-              },
-              {
-                title: 'Mã vạch lô (*)',
-                width: 145,
-                render: (_, p) => (
-                  <Input
-                    size="small"
-                    placeholder="Nhập mã vạch"
-                    status={entries[p.id]?.quantity > 0 && !(entries[p.id]?.barcode || '').trim() ? 'error' : undefined}
-                    value={entries[p.id]?.barcode || ''}
-                    onChange={(e) => updateEntry(p.id, { barcode: e.target.value })}
-                  />
-                ),
-              },
-              {
-                title: 'Giá nhập (VNĐ)',
-                width: 115,
-                render: (_, p) => (
-                  <InputNumber
-                    size="small"
-                    min={0}
-                    style={{ width: '100%' }}
-                    placeholder="0"
-                    value={entries[p.id]?.importPrice ?? null}
-                    onChange={(v) => updateEntry(p.id, { importPrice: v })}
-                  />
-                ),
-              },
-              {
-                title: 'Giá bán (VNĐ)',
-                width: 115,
-                render: (_, p) => (
-                  <InputNumber
-                    size="small"
-                    min={0}
-                    style={{ width: '100%' }}
-                    placeholder="0"
-                    value={entries[p.id]?.salePrice ?? null}
-                    onChange={(v) => updateEntry(p.id, { salePrice: v })}
-                  />
-                ),
-              },
-              {
-                title: 'Ngày sản xuất',
-                width: 125,
-                render: (_, p) => (
-                  <DatePicker
-                    size="small"
-                    format="DD/MM/YYYY"
-                    placeholder="Chọn NSX"
-                    style={{ width: '100%' }}
-                    value={entries[p.id]?.manufactureDate || null}
-                    onChange={(d) => updateEntry(p.id, { manufactureDate: d })}
-                  />
-                ),
-              },
-              {
-                title: 'Hạn sử dụng',
-                width: 125,
-                render: (_, p) => (
-                  <DatePicker
-                    size="small"
-                    format="DD/MM/YYYY"
-                    placeholder={p.requiresExpiryDate ? 'Bắt buộc *' : 'Tùy chọn'}
-                    status={entries[p.id]?.quantity > 0 && p.requiresExpiryDate && !entries[p.id]?.expiryDate ? 'error' : undefined}
-                    style={{ width: '100%' }}
-                    value={entries[p.id]?.expiryDate || null}
-                    onChange={(d) => updateEntry(p.id, { expiryDate: d })}
-                  />
-                ),
-              },
-              {
-                title: 'Thành tiền',
-                width: 110,
-                align: 'right',
-                render: (_, p) => {
-                  const e = entries[p.id];
-                  const amt = Number(e?.quantity || 0) * Number(e?.importPrice || 0);
-                  return amt > 0 ? <b>{formatCurrency(amt)}</b> : '—';
-                },
-              },
-            ]}
-          />
-
-          <Space style={{ width: '100%', marginTop: 14 }} size="middle" wrap>
+          <Space style={{ width: '100%', marginTop: 14 }} size="middle" wrap align="end">
             {canRecordPayment && (
-              <Form.Item name="paidAmount" label="Thanh toán ngay (VNĐ)">
-                <InputNumber min={0} style={{ width: 200 }} />
+              <Form.Item
+                name="paidAmount"
+                label={
+                  <Space size={6}>
+                    <span>Thanh toán ngay (VNĐ)</span>
+                    {totalEstimatedAmount > 0 && (
+                      <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={() => form.setFieldValue('paidAmount', totalEstimatedAmount)}>
+                        Trả đủ
+                      </Button>
+                    )}
+                  </Space>
+                }
+                extra={totalEstimatedAmount > 0 ? `Còn nợ dự kiến: ${formatCurrency(Math.max(0, totalEstimatedAmount - Number(paidAmountWatch || 0)))}` : undefined}
+              >
+                <InputNumber {...CURRENCY_INPUT_PROPS} min={0} style={{ width: 210 }} />
               </Form.Item>
             )}
             <Form.Item name="dueDate" label="Hạn thanh toán công nợ">
