@@ -296,6 +296,66 @@ public class TeacherReviewWorkflowTests : IDisposable
         Assert.Equal(1, await _db.Users.CountAsync(u => u.Username == "admin2"));
     }
 
+    [Fact]
+    public async Task FreshDatabase_DbSeeder_PopulatesCompleteConsistentDemoData()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conn).Options;
+        using var freshDb = new AppDbContext(opts);
+        freshDb.Database.EnsureCreated();
+
+        await DbSeeder.SeedAsync(freshDb);
+
+        Assert.Equal(4, await freshDb.Users.CountAsync());
+        Assert.Equal(3, await freshDb.Warehouses.CountAsync());
+        Assert.Equal(10, await freshDb.Products.CountAsync());
+        Assert.Equal(3, await freshDb.ProductUnitConversions.CountAsync());
+        Assert.Equal(2, await freshDb.PurchaseOrders.CountAsync());
+        Assert.Equal(2, await freshDb.StockTransfers.CountAsync());
+        Assert.Equal(2, await freshDb.StockAdjustments.CountAsync());
+        Assert.Equal(1, await freshDb.StockReservations.CountAsync());
+
+        // Shared barcode exists across Hanoi and HCM warehouses
+        var sharedBarcodes = await freshDb.InventoryBatches
+            .Where(b => b.Barcode == "8934563138165-L1")
+            .Select(b => b.WarehouseId)
+            .Distinct()
+            .ToListAsync();
+        Assert.Equal(2, sharedBarcodes.Count);
+
+        // Near-expiry (< 10%) batches & 20% batch exist with ManufactureDate
+        var now = DateTime.UtcNow;
+        var allBatches = await freshDb.InventoryBatches.ToListAsync();
+        var nearExpiry = allBatches.Where(b => b.RemainingQuantity > 0 && ShelfLifeHelper.IsNearExpiry(b.ManufactureDate, b.ExpiryDate, now)).ToList();
+        Assert.True(nearExpiry.Count >= 2);
+        var vm2 = allBatches.Single(b => b.BatchCode == "LO-VM-002");
+        var vm2Pct = ShelfLifeHelper.CalculateRemainingLifePercent(vm2.ManufactureDate, vm2.ExpiryDate, now);
+        Assert.NotNull(vm2Pct);
+        Assert.InRange(vm2Pct!.Value, 19.0, 21.0);
+
+        // Pending StockOut draft previews exact FEFO split: LO-HH-001 (18) + LO-HH-002 (7)
+        var draft = await freshDb.VoucherDrafts.SingleAsync(d => d.Kind == "PX" && d.Status == VoucherDraftStatus.Pending);
+        var plan = await StockOutAllocationService.PlanAsync(freshDb, VoucherDraftService.Read<CreateStockOutRequest>(draft), now);
+        Assert.Null(plan.Warning);
+        Assert.Equal(2, plan.Allocations.Count);
+        Assert.Equal("LO-HH-001", plan.Allocations[0].BatchCode);
+        Assert.Equal(18m, plan.Allocations[0].Quantity);
+        Assert.Equal("LO-HH-002", plan.Allocations[1].BatchCode);
+        Assert.Equal(7m, plan.Allocations[1].Quantity);
+
+        // Pending 4-eyes payment exists created by ketoan
+        var pendingPay = await freshDb.Payments.Include(p => p.User).SingleAsync(p => p.Status == PaymentStatus.Pending);
+        Assert.Equal("ketoan", pendingPay.User.Username);
+
+        // Customer KH01 debt matches unpaid StockOuts exactly
+        var kh1 = await freshDb.Customers.SingleAsync(c => c.Code == "KH01");
+        var kh1Unpaid = await freshDb.StockOuts
+            .Where(s => s.CustomerId == kh1.Id && s.Status == VoucherStatus.Confirmed)
+            .SumAsync(s => s.TotalAmount - s.PaidAmount - s.ReturnedAmount + s.RefundedAmount);
+        Assert.Equal(kh1Unpaid, kh1.CurrentDebt);
+    }
+
     public void Dispose()
     {
         _db.Dispose();

@@ -106,6 +106,10 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    if (app.Environment.IsDevelopment() && args.Contains("--reset-db", StringComparer.OrdinalIgnoreCase))
+    {
+        await db.Database.EnsureDeletedAsync();
+    }
     await db.Database.MigrateAsync();
     if (app.Environment.IsDevelopment())
     {

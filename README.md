@@ -26,6 +26,11 @@ dotnet run --urls "http://localhost:5000"
 > `dotnet restore --source "$env:USERPROFILE\.nuget\packages" --ignore-failed-sources`
 
 - Khi khởi chạy lần đầu, hệ thống tự động tạo database `WarehouseDebtDb` trên `(localdb)\mssqllocaldb`, chạy migration; riêng dữ liệu và tài khoản mẫu chỉ được nạp ở môi trường `Development`.
+- Để **xóa sạch database cũ và tạo lại database mới đầy đủ dữ liệu mẫu** (chỉ hoạt động ở môi trường `Development`):
+```powershell
+dotnet run -- --reset-db --urls "http://localhost:5000"
+```
+*(Chỉ cần thêm `--reset-db` ở lần chạy muốn làm mới DB; các lần chạy sau dùng lại `dotnet run --urls "http://localhost:5000"` bình thường.)*
 - Swagger UI (chỉ môi trường `Development`): `http://localhost:5000/swagger`
 
 ### 2. Chạy Frontend

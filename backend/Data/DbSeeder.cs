@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using WarehouseDebt.Api.DTOs;
 using WarehouseDebt.Api.Models;
 using WarehouseDebt.Api.Services;
 
@@ -82,6 +83,7 @@ public static class DbSeeder
         {
             db.Units.AddRange(
                 new Unit { Name = "Thùng", Symbol = "thùng" },
+                new Unit { Name = "Kiện", Symbol = "kiện" },
                 new Unit { Name = "Lốc", Symbol = "lốc" },
                 new Unit { Name = "Chai", Symbol = "chai" },
                 new Unit { Name = "Hộp", Symbol = "hộp" },
@@ -121,6 +123,7 @@ public static class DbSeeder
             var catChem = await db.Categories.FirstAsync(c => c.Name == "Hóa mỹ phẩm");
             var catOffice = await db.Categories.FirstAsync(c => c.Name == "Văn phòng phẩm");
             var unitThung = await db.Units.FirstAsync(u => u.Name == "Thùng");
+            var unitKien = await db.Units.FirstOrDefaultAsync(u => u.Name == "Kiện") ?? unitThung;
 
             var p1 = new Product { Sku = "SP001", Name = "Mì Hảo Hảo tôm chua cay", CategoryId = catFood.Id, UnitId = unitThung.Id, Specification = "Thùng 30 gói x 75g", MinStockLevel = 25 };
             var p2 = new Product { Sku = "SP002", Name = "Mì Omachi xốt bò hầm", CategoryId = catFood.Id, UnitId = unitThung.Id, Specification = "Thùng 30 gói x 80g", MinStockLevel = 20 };
@@ -135,6 +138,17 @@ public static class DbSeeder
 
             db.Products.AddRange(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10);
             await db.SaveChangesAsync();
+
+            // Quy đổi đơn vị mua (1 Kiện = 10 Thùng hoặc 5 Thùng)
+            if (unitKien.Id != unitThung.Id)
+            {
+                db.ProductUnitConversions.AddRange(
+                    new ProductUnitConversion { ProductId = p1.Id, UnitId = unitKien.Id, Factor = 10 },
+                    new ProductUnitConversion { ProductId = p3.Id, UnitId = unitKien.Id, Factor = 5 },
+                    new ProductUnitConversion { ProductId = p10.Id, UnitId = unitKien.Id, Factor = 10 }
+                );
+                await db.SaveChangesAsync();
+            }
 
             var khoHn = await db.Warehouses.FirstAsync(w => w.Code == "KHO-HN");
             var khoHcm = await db.Warehouses.FirstAsync(w => w.Code == "KHO-HCM");
@@ -151,14 +165,15 @@ public static class DbSeeder
             var kh4 = await db.Customers.FirstAsync(c => c.Code == "KH04");
             var kh5 = await db.Customers.FirstAsync(c => c.Code == "KH05");
 
+            var admin = await db.Users.FirstAsync(u => u.Username == "admin");
             var thukho = await db.Users.FirstAsync(u => u.Username == "thukho");
             var ketoan = await db.Users.FirstAsync(u => u.Username == "ketoan");
 
             var now = DateTime.UtcNow;
 
-            async Task<InventoryBatch> AddStockInAsync(
+            async Task<StockIn> AddStockInAsync(
                 string pnCode, Warehouse wh, Supplier sup, DateTime date, decimal paid, DateTime? dueDate, string note,
-                List<(Product prod, string batchCode, string barcode, decimal qty, decimal impPrice, decimal salePrice, DateTime? exp)> items)
+                List<(Product prod, string batchCode, string barcode, decimal qty, decimal impPrice, decimal salePrice, DateTime? mfg, DateTime? exp)> items)
             {
                 var total = items.Sum(x => x.qty * x.impPrice);
                 var si = new StockIn
@@ -177,12 +192,8 @@ public static class DbSeeder
                 db.StockIns.Add(si);
                 await db.SaveChangesAsync();
 
-                InventoryBatch? lastBatch = null;
                 foreach (var it in items)
                 {
-                    DateTime? mfgDate = it.exp.HasValue
-                        ? (date.AddDays(-15) < it.exp.Value ? date.AddDays(-15) : it.exp.Value.AddDays(-90))
-                        : null;
                     var batch = new InventoryBatch
                     {
                         BatchCode = it.batchCode,
@@ -194,12 +205,11 @@ public static class DbSeeder
                         InitialQuantity = it.qty,
                         RemainingQuantity = it.qty,
                         ImportDate = date,
-                        ManufactureDate = mfgDate,
+                        ManufactureDate = it.mfg,
                         ExpiryDate = it.exp
                     };
                     db.InventoryBatches.Add(batch);
                     await db.SaveChangesAsync();
-                    lastBatch = batch;
 
                     db.StockInDetails.Add(new StockInDetail
                     {
@@ -211,7 +221,7 @@ public static class DbSeeder
                         ImportPrice = it.impPrice,
                         SalePrice = it.salePrice,
                         TotalPrice = it.qty * it.impPrice,
-                        ManufactureDate = mfgDate,
+                        ManufactureDate = it.mfg,
                         ExpiryDate = it.exp
                     });
 
@@ -242,6 +252,7 @@ public static class DbSeeder
                     {
                         Code = $"PC-{pnCode}",
                         TargetType = PaymentTargetTypes.Supplier,
+                        Status = PaymentStatus.Approved,
                         SupplierId = sup.Id,
                         StockInId = si.Id,
                         Amount = paid,
@@ -249,6 +260,8 @@ public static class DbSeeder
                         PaymentMethod = "BankTransfer",
                         Note = $"Thanh toán khi nhập {pnCode}",
                         UserId = ketoan.Id,
+                        ApprovedByUserId = admin.Id,
+                        ApprovedAt = date,
                         CreatedAt = date
                     };
                     pay.Allocations.Add(new PaymentAllocation { StockInId = si.Id, Amount = paid });
@@ -261,10 +274,10 @@ public static class DbSeeder
                         note: $"Thanh toán khi nhập {pnCode}", stockInId: si.Id, paymentId: pay.Id);
                 }
                 await db.SaveChangesAsync();
-                return lastBatch!;
+                return si;
             }
 
-            async Task AddStockOutAsync(
+            async Task<StockOut> AddStockOutAsync(
                 string pxCode, Warehouse wh, Customer cust, DateTime date, decimal paid, DateTime? dueDate, string note,
                 List<(InventoryBatch batch, decimal qty, decimal unitPrice)> items)
             {
@@ -325,6 +338,7 @@ public static class DbSeeder
                     {
                         Code = $"PT-{pxCode}",
                         TargetType = PaymentTargetTypes.Customer,
+                        Status = PaymentStatus.Approved,
                         CustomerId = cust.Id,
                         StockOutId = so.Id,
                         Amount = paid,
@@ -332,6 +346,8 @@ public static class DbSeeder
                         PaymentMethod = "Cash",
                         Note = $"Thu tiền khi xuất {pxCode}",
                         UserId = ketoan.Id,
+                        ApprovedByUserId = admin.Id,
+                        ApprovedAt = date,
                         CreatedAt = date
                     };
                     pay.Allocations.Add(new PaymentAllocation { StockOutId = so.Id, Amount = paid });
@@ -344,44 +360,56 @@ public static class DbSeeder
                         note: $"Thu tiền khi xuất {pxCode}", stockOutId: so.Id, paymentId: pay.Id);
                 }
                 await db.SaveChangesAsync();
+                return so;
             }
 
-            // 1. Nhập kho tháng -3 (Hà Nội) - Mì Hảo Hảo lô 1 giá 100.000đ + Nước Aquafina
-            await AddStockInAsync("PN-202609-001", khoHn, ncc1, now.AddMonths(-3), 12000000, now.AddMonths(-2), "Nhập hàng đợt 1 tháng 9", new()
+            // 1. Nhập kho tháng -3 (Hà Nội) — Mì Hảo Hảo lô 1 (NSX/HSD rõ ràng) + Mì Omachi
+            await AddStockInAsync("PN-202609-001", khoHn, ncc1, now.AddMonths(-3), 12000000, now.AddMonths(-2), "Nhập hàng đợt 1 (Mì ăn liền)", new()
             {
-                (p1, "LO-HH-001", "8934563138165-L1", 80, 100000, 118000, now.AddMonths(5)),
-                (p2, "LO-OM-001", "8934563199012-L1", 40, 165000, 195000, now.AddMonths(6))
+                (p1, "LO-HH-001", "8934563138165-L1", 80, 100000, 118000, now.AddDays(-105), now.AddDays(135)),
+                (p2, "LO-OM-001", "8934563199012-L1", 40, 165000, 195000, now.AddDays(-95), now.AddDays(175))
             });
 
-            // 2. Nhập kho tháng -2 (Hà Nội) - Mì Hảo Hảo lô 2 giá 105.000đ (giá tăng + mã vạch riêng) + Đồ uống
+            // 2. Nhập kho tháng -2 (Hà Nội) — Đồ uống (có 1 lô Trà xanh Không Độ cận hạn ~6.8% vòng đời)
             await AddStockInAsync("PN-202610-001", khoHn, ncc2, now.AddMonths(-2), 8000000, now.AddDays(-10), "Nhập nước giải khát (nợ quá hạn mẫu)", new()
             {
-                (p3, "LO-AQ-001", "8934588012228-L1", 50, 92000, 110000, now.AddMonths(10)),
-                (p4, "LO-CC-001", "8935049500124-L1", 40, 168000, 198000, now.AddMonths(9)),
-                (p5, "LO-KD-001", "8934717260120-L1", 30, 155000, 185000, now.AddMonths(8))
+                (p3, "LO-AQ-001", "8934588012228-L1", 50, 92000, 110000, now.AddDays(-75), now.AddDays(290)),
+                (p4, "LO-CC-001", "8935049500124-L1", 40, 168000, 198000, now.AddDays(-70), now.AddDays(260)),
+                (p5, "LO-KD-001", "8934717260120-L1", 30, 155000, 185000, now.AddDays(-340), now.AddDays(25)) // 25/365 = 6.8% -> Cận hạn (< 10%)
             });
 
+            // 3. Nhập bổ sung Mì Hảo Hảo lô 2 tại Hà Nội + cùng mã vạch L1 vào Kho TP.HCM (minh họa 1 mã vạch nhiều kho)
             await AddStockInAsync("PN-202611-001", khoHn, ncc1, now.AddMonths(-1), 6300000, now.AddDays(20), "Nhập bổ sung Mì Hảo Hảo lô 2 giá mới", new()
             {
-                (p1, "LO-HH-002", "8934563138165-L2", 60, 105000, 122000, now.AddMonths(7))
+                (p1, "LO-HH-002", "8934563138165-L2", 60, 105000, 122000, now.AddDays(-45), now.AddDays(195))
             });
 
-            // 3. Nhập kho TP.HCM
-            await AddStockInAsync("PN-202611-002", khoHcm, ncc3, now.AddDays(-25), 15000000, now.AddDays(15), "Nhập gia vị & hóa mỹ phẩm Kho HCM", new()
+            await AddStockInAsync("PN-202611-002", khoHcm, ncc1, now.AddDays(-28), 2000000, now.AddDays(22), "Nhập Mì Hảo Hảo cùng mã vạch vào Kho TP.HCM", new()
             {
-                (p6, "LO-NP-001", "8934988010012-L1", 25, 540000, 610000, now.AddMonths(11)),
-                (p7, "LO-NN-001", "8936017360015-L1", 35, 380000, 435000, now.AddMonths(10)),
-                (p8, "LO-OM-002", "8934868112233-L1", 20, 490000, 560000, now.AddMonths(14))
+                (p1, "LO-HH-HCM-001", "8934563138165-L1", 40, 100000, 118000, now.AddDays(-105), now.AddDays(135))
             });
 
-            // 4. Nhập kho Đà Nẵng & Văn phòng phẩm (có 1 lô Sữa tươi cận date 12 ngày để demo cảnh báo HSD)
+            // 4. Nhập kho TP.HCM — Gia vị & Hóa mỹ phẩm
+            await AddStockInAsync("PN-202611-003", khoHcm, ncc3, now.AddDays(-25), 15000000, now.AddDays(15), "Nhập gia vị & hóa mỹ phẩm Kho HCM", new()
+            {
+                (p6, "LO-NP-001", "8934988010012-L1", 25, 540000, 610000, now.AddDays(-35), now.AddDays(330)),
+                (p7, "LO-NN-001", "8936017360015-L1", 35, 380000, 435000, now.AddDays(-40), now.AddDays(325)),
+                (p8, "LO-OM-002", "8934868112233-L1", 20, 490000, 560000, now.AddDays(-40), now.AddDays(400))
+            });
+
+            // 5. Nhập kho Đà Nẵng & Hà Nội — Sữa cận hạn 5.6% (< 10%), Sữa vòng đời 10 ngày còn 2 ngày (20%), và Giấy A4 không cần HSD
             await AddStockInAsync("PN-202612-001", khoDn, ncc4, now.AddDays(-12), 10000000, now.AddDays(25), "Nhập Sữa & Giấy in A4 Kho Đà Nẵng", new()
             {
-                (p9, "LO-VM-001", "8934673100123-L1", 40, 310000, 360000, now.AddDays(12)),
-                (p10, "LO-DA-001", "8852002010018-L1", 30, 375000, 440000, null)
+                (p9, "LO-VM-001", "8934673100123-L1", 40, 310000, 360000, now.AddDays(-170), now.AddDays(10)), // 10/180 = 5.6% -> Cận hạn (< 10%)
+                (p10, "LO-DA-001", "8852002010018-L1", 30, 375000, 440000, null, null)                         // Văn phòng phẩm: không bắt buộc HSD
             });
 
-            // Lấy các lô vừa tạo để xuất kho
+            await AddStockInAsync("PN-202612-002", khoHn, ncc3, now.AddDays(-7), 3100000, now.AddDays(20), "Nhập Sữa tươi thanh trùng vòng đời ngắn (10 ngày)", new()
+            {
+                (p9, "LO-VM-002", "8934673100123-L2", 10, 310000, 360000, now.AddDays(-8), now.AddDays(2))     // 2/10 = 20% -> Không cảnh báo (< 10%)
+            });
+
+            // Lấy các lô vừa tạo để xuất kho, chuyển kho, kiểm kê, giữ chỗ
             var bHH1 = await db.InventoryBatches.FirstAsync(b => b.BatchCode == "LO-HH-001");
             var bHH2 = await db.InventoryBatches.FirstAsync(b => b.BatchCode == "LO-HH-002");
             var bOM1 = await db.InventoryBatches.FirstAsync(b => b.BatchCode == "LO-OM-001");
@@ -393,7 +421,7 @@ public static class DbSeeder
             var bDA1 = await db.InventoryBatches.FirstAsync(b => b.BatchCode == "LO-DA-001");
 
             // Xuất kho trải đều các tháng
-            await AddStockOutAsync("PX-202609-001", khoHn, kh1, now.AddMonths(-3).AddDays(5), 4000000, now.AddMonths(-2), "Giao Siêu thị Hòa Bình", new()
+            var so1 = await AddStockOutAsync("PX-202609-001", khoHn, kh1, now.AddMonths(-3).AddDays(5), 4000000, now.AddMonths(-2), "Giao Siêu thị Hòa Bình", new()
             {
                 (bHH1, 30, 118000),
                 (bOM1, 15, 195000)
@@ -401,8 +429,8 @@ public static class DbSeeder
 
             await AddStockOutAsync("PX-202610-001", khoHn, kh4, now.AddMonths(-2).AddDays(6), 3000000, now.AddDays(-7), "Giao Đại lý Thành Đạt (quá hạn thu)", new()
             {
-                (bAQ1, 40, 110000), // Để Aquafina còn 10 thùng (< MinStockLevel 30) -> hiện cảnh báo tồn thấp!
-                (bCC1, 20, 198000)
+                (bAQ1, 40, 110000), // Aquafina còn 10 thùng (< MinStockLevel 30) -> hiện cảnh báo tồn thấp!
+                (bCC1, 15, 198000)
             });
 
             await AddStockOutAsync("PX-202611-001", khoHn, kh1, now.AddMonths(-1).AddDays(8), 5000000, now.AddDays(10), "Bổ sung hàng tháng 11", new()
@@ -428,15 +456,113 @@ public static class DbSeeder
                 (bDA1, 10, 440000)
             });
 
-            // Kiểm kê điều chỉnh mẫu (Lô LO-HH-001 hệ thống còn 30, thực tế còn 28 -> hao hụt 2 thùng)
+            // Chuyển kho mẫu 1: Đã nhận (Hà Nội -> TP.HCM, 10 thùng LO-HH-001, giữ nguyên NSX & HSD)
+            var trf1Date = now.AddDays(-10);
+            var trf1 = new StockTransfer
+            {
+                Code = "CK-202612-001",
+                Status = StockTransferStatus.Received,
+                SourceWarehouseId = khoHn.Id,
+                DestinationWarehouseId = khoHcm.Id,
+                UserId = thukho.Id,
+                ReceivedByUserId = thukho.Id,
+                ReceivedAt = trf1Date.AddHours(6),
+                TransferDate = trf1Date,
+                Note = "Điều chuyển Mì Hảo Hảo bổ sung cho Kho TP.HCM",
+                CreatedAt = trf1Date
+            };
+            db.StockTransfers.Add(trf1);
+            await db.SaveChangesAsync();
+
+            bHH1.RemainingQuantity -= 10;
+            var dstBatch1 = new InventoryBatch
+            {
+                BatchCode = $"{bHH1.BatchCode}-CK{trf1.Id}-1",
+                Barcode = bHH1.Barcode,
+                WarehouseId = khoHcm.Id,
+                ProductId = bHH1.ProductId,
+                ImportPrice = bHH1.ImportPrice,
+                SalePrice = bHH1.SalePrice,
+                InitialQuantity = 10,
+                RemainingQuantity = 10,
+                ImportDate = bHH1.ImportDate,
+                ManufactureDate = bHH1.ManufactureDate,
+                ExpiryDate = bHH1.ExpiryDate
+            };
+            db.InventoryBatches.Add(dstBatch1);
+            await db.SaveChangesAsync();
+
+            db.StockTransferDetails.Add(new StockTransferDetail
+            {
+                StockTransferId = trf1.Id,
+                ProductId = bHH1.ProductId,
+                SourceBatchId = bHH1.Id,
+                DestinationBatchId = dstBatch1.Id,
+                Quantity = 10
+            });
+            db.StockCardEntries.AddRange(
+                new StockCardEntry
+                {
+                    WarehouseId = khoHn.Id, ProductId = bHH1.ProductId, InventoryBatchId = bHH1.Id, BatchCode = bHH1.BatchCode,
+                    TransactionType = StockCardTransactionTypes.TransferOut, ReferenceCode = trf1.Code,
+                    QuantityChange = -10, BalanceAfter = bHH1.RemainingQuantity,
+                    Note = $"Xuất chuyển kho sang {khoHcm.Name}", CreatedByUserId = thukho.Id, CreatedAt = trf1Date
+                },
+                new StockCardEntry
+                {
+                    WarehouseId = khoHcm.Id, ProductId = dstBatch1.ProductId, InventoryBatchId = dstBatch1.Id, BatchCode = dstBatch1.BatchCode,
+                    TransactionType = StockCardTransactionTypes.TransferIn, ReferenceCode = trf1.Code,
+                    QuantityChange = 10, BalanceAfter = dstBatch1.RemainingQuantity,
+                    Note = $"Nhận chuyển kho từ {khoHn.Name}", CreatedByUserId = thukho.Id, CreatedAt = trf1Date.AddHours(6)
+                }
+            );
+
+            // Chuyển kho mẫu 2: Đang chuyển (InTransit) -> thể hiện trên Báo cáo Nhập-Xuất-Tồn & cho test Nhận hàng / Hủy
+            var trf2Date = now.AddDays(-1);
+            var trf2 = new StockTransfer
+            {
+                Code = "CK-202612-002",
+                Status = StockTransferStatus.InTransit,
+                SourceWarehouseId = khoHn.Id,
+                DestinationWarehouseId = khoDn.Id,
+                UserId = thukho.Id,
+                TransferDate = trf2Date,
+                Note = "Đang vận chuyển Coca-Cola vào Kho Đà Nẵng",
+                CreatedAt = trf2Date
+            };
+            db.StockTransfers.Add(trf2);
+            await db.SaveChangesAsync();
+
+            bCC1.RemainingQuantity -= 8;
+            db.StockTransferDetails.Add(new StockTransferDetail
+            {
+                StockTransferId = trf2.Id,
+                ProductId = bCC1.ProductId,
+                SourceBatchId = bCC1.Id,
+                DestinationBatchId = null,
+                Quantity = 8
+            });
+            db.StockCardEntries.Add(new StockCardEntry
+            {
+                WarehouseId = khoHn.Id, ProductId = bCC1.ProductId, InventoryBatchId = bCC1.Id, BatchCode = bCC1.BatchCode,
+                TransactionType = StockCardTransactionTypes.TransferOut, ReferenceCode = trf2.Code,
+                QuantityChange = -8, BalanceAfter = bCC1.RemainingQuantity,
+                Note = $"Xuất chuyển kho sang {khoDn.Name} (Đang chuyển)", CreatedByUserId = thukho.Id, CreatedAt = trf2Date
+            });
+
+            // Kiểm kê điều chỉnh mẫu 1 (Đã duyệt): LO-HH-001 còn 20 -> thực tế 18 (hao hụt 2 thùng)
             var adjDate = now.AddDays(-3);
             var adj = new StockAdjustment
             {
                 Code = "KK-202612-001",
+                Status = StockAdjustmentStatus.Approved,
                 WarehouseId = khoHn.Id,
                 UserId = thukho.Id,
+                ApprovedByUserId = admin.Id,
+                ApprovedAt = adjDate.AddHours(2),
                 AdjustmentDate = adjDate,
-                Reason = "Kiểm kê định kỳ tháng 12 - phát hiện 2 thùng rách bao bì"
+                Reason = "Kiểm kê định kỳ tháng 12 - phát hiện 2 thùng rách bao bì",
+                CreatedAt = adjDate
             };
             db.StockAdjustments.Add(adj);
             await db.SaveChangesAsync();
@@ -467,27 +593,159 @@ public static class DbSeeder
                 CreatedAt = adjDate
             });
 
-            // Ghi nhận 1 phiếu thu trả nợ từng đợt của KH01
+            // Kiểm kê mẫu 2 (Chờ duyệt): để Admin test duyệt / từ chối ngay
+            var adjPending = new StockAdjustment
+            {
+                Code = "KK-202612-002",
+                Status = StockAdjustmentStatus.Pending,
+                WarehouseId = khoHn.Id,
+                UserId = thukho.Id,
+                AdjustmentDate = now.AddHours(-3),
+                Reason = "Kiểm kê đột xuất khu vực mì gói (chờ duyệt)",
+                CreatedAt = now.AddHours(-3)
+            };
+            db.StockAdjustments.Add(adjPending);
+            await db.SaveChangesAsync();
+            db.StockAdjustmentDetails.Add(new StockAdjustmentDetail
+            {
+                StockAdjustmentId = adjPending.Id,
+                InventoryBatchId = bOM1.Id,
+                SystemQuantity = bOM1.RemainingQuantity,
+                ActualQuantity = bOM1.RemainingQuantity - 1,
+                Difference = -1
+            });
+
+            // Đơn mua hàng mẫu (1 Open dùng quy đổi Kiện, 1 Partial đã nhận một phần)
+            var po1 = new PurchaseOrder
+            {
+                Code = "PO-202612-001",
+                SupplierId = ncc1.Id,
+                WarehouseId = khoHn.Id,
+                UserId = thukho.Id,
+                OrderDate = now.AddDays(-2),
+                Status = PurchaseOrderStatus.Open,
+                Note = "Đặt bổ sung Mì Hảo Hảo đợt Tết (đơn vị Kiện x10)"
+            };
+            po1.Lines.Add(new PurchaseOrderLine
+            {
+                ProductId = p1.Id,
+                UnitId = unitKien.Id,
+                Factor = unitKien.Id != unitThung.Id ? 10 : 1,
+                Quantity = 2,
+                ReceivedBaseQuantity = 0,
+                UnitPrice = unitKien.Id != unitThung.Id ? 1040000 : 104000
+            });
+            var po2 = new PurchaseOrder
+            {
+                Code = "PO-202612-002",
+                SupplierId = ncc3.Id,
+                WarehouseId = khoHcm.Id,
+                UserId = thukho.Id,
+                OrderDate = now.AddDays(-5),
+                Status = PurchaseOrderStatus.Partial,
+                Note = "Đơn đặt dầu ăn Neptune giao làm 2 đợt"
+            };
+            po2.Lines.Add(new PurchaseOrderLine
+            {
+                ProductId = p6.Id,
+                UnitId = unitThung.Id,
+                Factor = 1,
+                Quantity = 25,
+                ReceivedBaseQuantity = 10,
+                UnitPrice = 540000
+            });
+            db.PurchaseOrders.AddRange(po1, po2);
+
+            // Đơn giữ chỗ mẫu (Đang giữ chỗ 5 thùng Dầu ăn Neptune cho KH02 tại Kho TP.HCM)
+            var res1 = new StockReservation
+            {
+                Code = "GC-202612-001",
+                WarehouseId = khoHcm.Id,
+                CustomerId = kh2.Id,
+                UserId = thukho.Id,
+                ReservationDate = now.AddHours(-4),
+                ExpiresAt = now.AddDays(5),
+                Status = ReservationStatus.Pending,
+                Note = "Khách Minh Anh đặt giữ trước giao cuối tuần",
+                CreatedAt = now.AddHours(-4)
+            };
+            bNP1.ReservedQuantity += 5;
+            res1.Details.Add(new StockReservationDetail
+            {
+                ProductId = bNP1.ProductId,
+                InventoryBatchId = bNP1.Id,
+                Quantity = 5,
+                UnitPrice = bNP1.SalePrice
+            });
+            db.StockReservations.Add(res1);
+
+            // Phiếu xuất chờ duyệt mẫu (FEFO 25 thùng Mì Hảo Hảo -> tự tách LO-HH-001: 18 + LO-HH-002: 7)
+            await VoucherDraftService.CreateAsync(db, "PX", thukho.Id, new CreateStockOutRequest(
+                WarehouseId: khoHn.Id,
+                CustomerId: kh1.Id,
+                ExportDate: now,
+                PaidAmount: 0,
+                DueDate: now.AddDays(15),
+                Note: "Phiếu xuất chờ duyệt mẫu (FEFO tách 2 lô Mì Hảo Hảo)",
+                ExportMode: "FEFO",
+                Details: new List<StockOutItemRequest>
+                {
+                    new(InventoryBatchId: null, ProductId: p1.Id, Quantity: 25, UnitPrice: null)
+                }
+            ));
+
+            // Phiếu thu đã duyệt (trả nợ từng đợt của KH01, phân bổ đúng vào PX-202609-001)
             var payAmount = 1500000m;
+            so1.PaidAmount += payAmount;
             var pmt = new Payment
             {
                 Code = "PT-202612-901",
                 TargetType = PaymentTargetTypes.Customer,
+                Status = PaymentStatus.Approved,
                 CustomerId = kh1.Id,
                 Amount = payAmount,
                 PaymentDate = now.AddDays(-1),
                 PaymentMethod = "BankTransfer",
                 Note = "KH Hòa Bình thanh toán công nợ đợt 2",
                 UserId = ketoan.Id,
+                ApprovedByUserId = admin.Id,
+                ApprovedAt = now.AddDays(-1).AddMinutes(30),
                 CreatedAt = now.AddDays(-1)
             };
+            pmt.Allocations.Add(new PaymentAllocation { StockOutId = so1.Id, Amount = payAmount });
             db.Payments.Add(pmt);
             await db.SaveChangesAsync();
 
             DebtLedgerService.AppendCustomerEntry(
                 db, kh1, DebtLedgerEntryTypes.PaymentReceipt, pmt.Code,
                 debitAmount: 0, creditAmount: payAmount, entryDate: pmt.PaymentDate, userId: ketoan.Id,
-                note: pmt.Note, paymentId: pmt.Id);
+                note: pmt.Note, stockOutId: so1.Id, paymentId: pmt.Id);
+
+            // Phiếu thu chờ duyệt (kế toán lập -> sẵn sàng cho admin / admin2 duyệt theo nguyên tắc 4 mắt)
+            db.Payments.Add(new Payment
+            {
+                Code = "PT-202612-902",
+                TargetType = PaymentTargetTypes.Customer,
+                Status = PaymentStatus.Pending,
+                CustomerId = kh4.Id,
+                Amount = 2000000m,
+                PaymentDate = now.AddHours(-2),
+                PaymentMethod = "BankTransfer",
+                Note = "KH Thành Đạt chuyển khoản trả một phần nợ quá hạn (chờ Admin duyệt)",
+                UserId = ketoan.Id,
+                CreatedAt = now.AddHours(-2)
+            });
+
+            // Nhật ký kiểm toán mẫu
+            db.AuditLogs.Add(new AuditLog
+            {
+                UserId = admin.Id,
+                Action = "SEED_DATABASE",
+                EntityType = "System",
+                EntityId = "INIT",
+                Details = "Khởi tạo dữ liệu mẫu đầy đủ cho 3 kho, 10 sản phẩm, lô NSX/HSD, chuyển kho, kiểm kê, đơn mua hàng và công nợ.",
+                CreatedAt = now
+            });
 
             await db.SaveChangesAsync();
         }
