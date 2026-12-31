@@ -54,7 +54,8 @@ export default function LoginPage() {
             message="Tài khoản mẫu"
             description={
               <div style={{ fontSize: 12 }}>
-                <div>Admin: <b>admin</b> / <b>Admin@123</b></div>
+                <div>Admin 1: <b>admin</b> / <b>Admin@123</b></div>
+                <div>Admin 2 (duyệt 4 mắt): <b>admin2</b> / <b>Admin@123</b></div>
                 <div>Thủ kho: <b>thukho</b> / <b>User@123</b></div>
                 <div>Kế toán: <b>ketoan</b> / <b>User@123</b></div>
               </div>

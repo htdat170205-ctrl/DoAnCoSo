@@ -73,24 +73,53 @@ public class VoucherDraftsController : ControllerBase
             .ToListAsync();
 
         var nowUtc = DateTime.UtcNow;
+        var planByDraftId = new Dictionary<int, (CreateStockOutRequest Request, StockOutPlanResult Plan)>();
+        var conflictMap = new Dictionary<int, string>();
+
+        if (kind == "PX")
+        {
+            var allPendingPx = await _db.VoucherDrafts
+                .Where(d => d.Kind == "PX" && d.Status == VoucherDraftStatus.Pending)
+                .Select(d => new { d.Id, d.Code, d.Payload })
+                .ToListAsync();
+
+            var pendingPlans = new List<(int DraftId, string Code, CreateStockOutRequest Request, List<PlannedBatchAllocation> Allocations)>();
+            foreach (var p in allPendingPx)
+            {
+                try
+                {
+                    var req = VoucherDraftService.Read<CreateStockOutRequest>(new VoucherDraft { Payload = p.Payload });
+                    var plan = await StockOutAllocationService.PlanAsync(_db, req, nowUtc);
+                    planByDraftId[p.Id] = (req, plan);
+                    pendingPlans.Add((p.Id, p.Code, req, plan.Allocations));
+                }
+                catch
+                {
+                    // Ignore malformed draft payload during preview
+                }
+            }
+
+            conflictMap = await StockOutAllocationService.DetectPendingConflictsAsync(_db, pendingPlans, nowUtc);
+        }
+
         var result = new List<object>(rows.Count);
         foreach (var d in rows)
         {
             List<PlannedBatchAllocation>? plannedAllocations = null;
             string? allocationWarning = null;
+            string? pendingConflictWarning = null;
             if (kind == "PX" && d.Status == VoucherDraftStatus.Pending)
             {
-                try
+                if (planByDraftId.TryGetValue(d.Id, out var planned))
                 {
-                    var req = VoucherDraftService.Read<CreateStockOutRequest>(new VoucherDraft { Payload = d.Payload });
-                    var plan = await StockOutAllocationService.PlanAsync(_db, req, nowUtc);
-                    plannedAllocations = plan.Allocations;
-                    allocationWarning = plan.Warning;
+                    plannedAllocations = planned.Plan.Allocations;
+                    allocationWarning = planned.Plan.Warning;
                 }
-                catch
+                else
                 {
                     plannedAllocations = new List<PlannedBatchAllocation>();
                 }
+                conflictMap.TryGetValue(d.Id, out pendingConflictWarning);
             }
 
             result.Add(new
@@ -106,6 +135,7 @@ public class VoucherDraftsController : ControllerBase
                 d.ProcessedAt,
                 PlannedAllocations = plannedAllocations,
                 AllocationWarning = allocationWarning,
+                PendingConflictWarning = pendingConflictWarning,
                 Request = JsonDocument.Parse(d.Payload).RootElement
             });
         }

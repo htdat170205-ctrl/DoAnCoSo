@@ -57,6 +57,7 @@ dotnet test
 ## Tài khoản mẫu (Seed)
 | Vai trò | Tên đăng nhập | Mật khẩu |
 |---|---|---|
-| Admin (Toàn quyền) | `admin` | `Admin@123` |
+| Admin 1 (Toàn quyền) | `admin` | `Admin@123` |
+| Admin 2 (Toàn quyền — duyệt 4 mắt) | `admin2` | `Admin@123` |
 | Thủ kho (Nghiệp vụ kho) | `thukho` | `User@123` |
 | Kế toán (Công nợ & Báo cáo) | `ketoan` | `User@123` |

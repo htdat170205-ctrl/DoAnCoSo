@@ -42,6 +42,20 @@ public static class DbSeeder
             await db.SaveChangesAsync();
         }
 
+        if (!await db.Users.AnyAsync(u => u.Username == "admin2"))
+        {
+            db.Users.Add(new User
+            {
+                Username = "admin2",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                FullName = "Quản trị viên duyệt 4 mắt",
+                Email = "admin2@warehouse.local",
+                Role = UserRoles.Admin,
+                IsActive = true
+            });
+            await db.SaveChangesAsync();
+        }
+
         if (!await db.Warehouses.AnyAsync())
         {
             db.Warehouses.AddRange(

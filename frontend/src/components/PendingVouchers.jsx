@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, message } from 'antd';
 import dayjs from 'dayjs';
 import client, { formatCurrency } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -114,18 +114,20 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
         title: 'Dự kiến xuất theo lô',
         render: (_, r) => {
           if (r.status !== 'Pending') return '—';
-          if (r.allocationWarning) {
-            return <Tag color="red">{r.allocationWarning}</Tag>;
-          }
           const items = r.plannedAllocations || [];
-          if (!items.length) return '—';
           return (
             <Space size={4} wrap>
-              {items.map((a, i) => (
+              {r.allocationWarning && <Tag color="red">{r.allocationWarning}</Tag>}
+              {r.pendingConflictWarning && (
+                <Tooltip title={r.pendingConflictWarning}>
+                  <Tag color="orange">⚠ Tranh chấp tồn chờ duyệt</Tag>
+                </Tooltip>
+              )}
+              {items.length > 0 ? items.map((a, i) => (
                 <Tag key={i} color="geekblue">
                   {a.productName} | {a.batchCode} (SL: {a.quantity}{a.expiryDate ? `, HSD: ${dayjs(a.expiryDate).format('DD/MM/YY')}` : ''})
                 </Tag>
-              ))}
+              )) : (!r.allocationWarning && '—')}
             </Space>
           );
         },
@@ -193,11 +195,20 @@ export default function PendingVouchers({ kind, products, warehouses, partners, 
         )}
         {kind === 'PX' && selected.status === 'Pending' && selected.allocationWarning && (
           <Alert
-            type="warning"
+            type="error"
             showIcon
             style={{ marginBottom: 12 }}
             message="Cảnh báo tồn kho dự kiến khi duyệt"
             description={selected.allocationWarning}
+          />
+        )}
+        {kind === 'PX' && selected.status === 'Pending' && selected.pendingConflictWarning && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="Cảnh báo tranh chấp giữa nhiều phiếu chờ duyệt"
+            description={selected.pendingConflictWarning}
           />
         )}
         {kind === 'PX' && selected.status === 'Pending' && selected.plannedAllocations?.length > 0 ? (
